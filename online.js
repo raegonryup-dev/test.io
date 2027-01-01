@@ -23,6 +23,13 @@ import {
   increment,
 } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js';
 
+const CMR = window.CMR;
+const {
+  TYPE_MAP, ABILITIES, STATUS_META,
+  sleep, loadRoster, calcRealStats, getTypeMult, stageMult,
+  esc, playSfx, createBattleStage,
+} = CMR;
+
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyDAtQNDQohcPw7VwVMLxfN2SXqZ-1MXiYk',
   authDomain: 'seraphic-chariot-z3zd3.firebaseapp.com',
@@ -32,75 +39,12 @@ const FIREBASE_CONFIG = {
   appId: '1:566783434043:web:77da05691cda42f7a42b1e',
 };
 const DB_ID = 'custom-mon-db';
-const STORAGE_KEY = 'custom_mon_roster_v1';
 
 const app = initializeApp(FIREBASE_CONFIG);
 const auth = getAuth(app);
 const db = getFirestore(app, DB_ID);
 const provider = new GoogleAuthProvider();
 
-const TYPE_MAP = {
-  normal: { ko: '노말', color: '#7f8991' }, fire: { ko: '불꽃', color: '#d95729' },
-  water: { ko: '물', color: '#3c7fd1' }, grass: { ko: '풀', color: '#4e9b3c' },
-  electric: { ko: '전기', color: '#c9a116' }, ice: { ko: '얼음', color: '#49a8a4' },
-  fighting: { ko: '격투', color: '#b83842' }, poison: { ko: '독', color: '#8f4aa8' },
-  ground: { ko: '땅', color: '#b8763e' }, flying: { ko: '비행', color: '#6b8ec4' },
-  psychic: { ko: '에스퍼', color: '#d1566f' }, bug: { ko: '벌레', color: '#7ba127' },
-  rock: { ko: '바위', color: '#9c8d57' }, ghost: { ko: '고스트', color: '#525a99' },
-  dragon: { ko: '드래곤', color: '#2e5eb8' }, dark: { ko: '악', color: '#4b4554' },
-  steel: { ko: '강철', color: '#4f7c8c' }, fairy: { ko: '페어리', color: '#c965a0' },
-};
-
-const CHART = {
-  normal: { rock: 0.5, ghost: 0, steel: 0.5 },
-  fire: { fire: 0.5, water: 0.5, grass: 2, ice: 2, bug: 2, rock: 0.5, dragon: 0.5, steel: 2 },
-  water: { fire: 2, water: 0.5, grass: 0.5, ground: 2, rock: 2, dragon: 0.5 },
-  electric: { water: 2, electric: 0.5, grass: 0.5, ground: 0, flying: 2, dragon: 0.5 },
-  grass: { fire: 0.5, water: 2, grass: 0.5, poison: 0.5, ground: 2, flying: 0.5, bug: 0.5, rock: 2, dragon: 0.5, steel: 0.5 },
-  ice: { fire: 0.5, water: 0.5, grass: 2, ice: 0.5, ground: 2, flying: 2, dragon: 2, steel: 0.5 },
-  fighting: { normal: 2, ice: 2, poison: 0.5, flying: 0.5, psychic: 0.5, bug: 0.5, rock: 2, ghost: 0, dark: 2, steel: 2, fairy: 0.5 },
-  poison: { grass: 2, poison: 0.5, ground: 0.5, rock: 0.5, ghost: 0.5, steel: 0, fairy: 2 },
-  ground: { fire: 2, electric: 2, grass: 0.5, poison: 2, flying: 0, bug: 0.5, rock: 2, steel: 2 },
-  flying: { electric: 0.5, grass: 2, fighting: 2, bug: 2, rock: 0.5, steel: 0.5 },
-  psychic: { fighting: 2, poison: 2, psychic: 0.5, dark: 0, steel: 0.5 },
-  bug: { fire: 0.5, grass: 2, fighting: 0.5, poison: 0.5, flying: 0.5, psychic: 2, ghost: 0.5, dark: 2, steel: 0.5, fairy: 0.5 },
-  rock: { fire: 2, ice: 2, fighting: 0.5, ground: 0.5, flying: 2, bug: 2, steel: 0.5 },
-  ghost: { normal: 0, psychic: 2, ghost: 2, dark: 0.5 },
-  dragon: { dragon: 2, steel: 0.5, fairy: 0 },
-  dark: { fighting: 0.5, psychic: 2, ghost: 2, dark: 0.5, fairy: 0.5 },
-  steel: { fire: 0.5, water: 0.5, electric: 0.5, ice: 2, rock: 2, steel: 0.5, fairy: 2 },
-  fairy: { fire: 0.5, fighting: 2, poison: 0.5, dragon: 2, dark: 2, steel: 0.5 },
-};
-
-function calcRealStats(base) {
-  return {
-    hp: Math.floor(((2 * base.hp + 31) * 50) / 100) + 60,
-    atk: Math.floor(((2 * base.atk + 31) * 50) / 100) + 5,
-    def: Math.floor(((2 * base.def + 31) * 50) / 100) + 5,
-    spa: Math.floor(((2 * base.spa + 31) * 50) / 100) + 5,
-    spd: Math.floor(((2 * base.spd + 31) * 50) / 100) + 5,
-    spe: Math.floor(((2 * base.spe + 31) * 50) / 100) + 5,
-  };
-}
-function getTypeMult(atkType, defTypes) {
-  const row = CHART[atkType] || {};
-  return defTypes.reduce((acc, dt) => acc * (row[dt] !== undefined ? row[dt] : 1), 1);
-}
-function stageMult(s) {
-  const c = Math.max(-6, Math.min(6, s || 0));
-  return c >= 0 ? (2 + c) / 2 : 2 / (2 - c);
-}
-function esc(str) {
-  return String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-function loadRoster() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? arr : [];
-  } catch { return []; }
-}
 function sanitizeMonForCloud(mon) {
   const clone = structuredClone(mon);
   if (clone.image && clone.image.startsWith('data:') && clone.image.length > 80000) {
@@ -115,13 +59,13 @@ function makeCode() {
   return s;
 }
 
-// Inject Online Tab & Panel dynamically
-const tabsEl = document.querySelector('.tabs');
+// Inject Online Tab & Panel cleanly into main UI
+const tabsEl = document.getElementById('mainTabs');
 const onlineTabBtn = document.createElement('button');
 onlineTabBtn.className = 'tab-btn';
 onlineTabBtn.dataset.tab = 'online';
-onlineTabBtn.textContent = '온라인 대전';
-tabsEl.insertBefore(onlineTabBtn, document.getElementById('sfxToggleBtn'));
+onlineTabBtn.textContent = '온라인';
+tabsEl.appendChild(onlineTabBtn);
 
 const onlinePanel = document.createElement('section');
 onlinePanel.className = 'panel';
@@ -129,7 +73,7 @@ onlinePanel.id = 'panel-online';
 onlinePanel.innerHTML = `
   <div class="card">
     <div class="card-title">
-      <span>🌐 온라인 1v1 대전 (Firebase Firestore 실시간)</span>
+      <span>🌐 온라인 1v1 실시간 대전</span>
       <div class="actions" id="onAuthArea">
         <button class="btn btn-sm btn-primary" id="onLoginBtn">Google 로그인</button>
       </div>
@@ -139,53 +83,72 @@ onlinePanel.innerHTML = `
 
   <div id="onLobbyWrap" style="display:none;">
     <div class="card">
-      <div class="card-title"><span>방 만들기 / 코드로 참가</span></div>
-      <div class="row" style="margin-bottom:8px;">
-        <label class="field">출전 포켓몬 (도감에서 선택)
+      <div class="card-title"><span>방 만들기 / 코드 참가</span></div>
+      <div class="row" style="margin-bottom:10px;">
+        <label class="field">출전 포켓몬
           <select id="onMonSelect"></select>
         </label>
-        <label class="field">방 코드 (참가 시 입력)
-          <input type="text" id="onRoomCodeInput" placeholder="예: A3K9P2" maxlength="6" style="text-transform:uppercase;" />
+        <label class="field">바이옴 (방 생성 시)
+          <select id="onBiomeSelect">
+            <option value="plains">초원 (Plains)</option>
+            <option value="volcano">화산 (Volcano)</option>
+            <option value="sea">바다 (Sea)</option>
+            <option value="forest">밤의 숲 (Forest)</option>
+            <option value="space">우주 (Space)</option>
+          </select>
+        </label>
+        <label class="field">방 코드 (참가 시)
+          <input type="text" id="onRoomCodeInput" placeholder="예: A3K9P2" maxlength="6" style="text-transform:uppercase; font-weight:800; letter-spacing:0.12em;" />
         </label>
       </div>
       <div class="actions">
-        <button class="btn btn-primary" id="onCreateRoomBtn">새 방 만들기</button>
-        <button class="btn" id="onJoinRoomBtn">코드로 참가</button>
+        <button class="btn btn-gold" id="onCreateRoomBtn">✨ 새 방 만들기</button>
+        <button class="btn btn-primary" id="onJoinRoomBtn">코드로 참가</button>
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-title"><span>실시간 대기방 목록</span></div>
-      <div id="onRoomsList" class="muted">불러오는 중...</div>
-    </div>
+    <div class="row" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));">
+      <div class="card">
+        <div class="card-title"><span>실시간 대기방</span></div>
+        <div id="onRoomsList" class="muted">불러오는 중...</div>
+      </div>
 
-    <div class="card">
-      <div class="card-title"><span>🏆 랭킹 TOP 10</span></div>
-      <div id="onRankingList" class="muted">불러오는 중...</div>
+      <div class="card">
+        <div class="card-title"><span>🏆 랭킹 TOP 10</span></div>
+        <div id="onRankingList" class="muted">불러오는 중...</div>
+      </div>
     </div>
   </div>
 
   <div id="onRoomWrap" style="display:none;">
-    <div class="card">
-      <div class="card-title">
-        <span>방 코드: <strong id="onActiveCode" style="color:var(--ui-gold); letter-spacing:0.12em;"></strong></span>
+    <div class="card" style="padding:10px 14px;">
+      <div class="card-title" style="margin-bottom:0;">
+        <div class="actions">
+          <span>방 코드 <strong id="onActiveCode" style="color:var(--gold); letter-spacing:0.14em; font-size:16px;"></strong></span>
+          <button class="btn btn-sm" id="onCopyCodeBtn">코드 복사</button>
+        </div>
         <button class="btn btn-sm btn-danger" id="onLeaveRoomBtn">나가기</button>
       </div>
-      <div id="onRoomStatus" class="muted" style="margin-bottom:10px;">상대방 대기 중...</div>
+    </div>
 
-      <div class="row" id="onVersusHud" style="margin-bottom:10px;"></div>
-      <div id="onMoveArea" class="move-buttons" style="margin-bottom:10px; border-radius:6px;"></div>
+    <!-- Identical PokeRogue Battle Stage mounted here! -->
+    <div id="onlineStageWrap"></div>
+
+    <div class="card">
+      <div class="card-title"><span>온라인 배틀 로그</span></div>
       <div class="battle-log" id="onBattleLog"><div class="muted">배틀 로그가 여기에 표시됩니다.</div></div>
     </div>
   </div>
 `;
 document.querySelector('.app').appendChild(onlinePanel);
 
+// Mount unified PokeRogue BattleStageRenderer for Online Battle
+const onlineStage = createBattleStage(document.getElementById('onlineStageWrap'), { biome: 'plains' });
+
 onlineTabBtn.addEventListener('click', () => {
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-  onlineTabBtn.classList.add('active');
-  onlinePanel.classList.add('active');
+  playSfx('click');
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b === onlineTabBtn));
+  document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p === onlinePanel));
   syncOnlineMonSelect();
 });
 
@@ -203,6 +166,8 @@ let unsubRank = null;
 let unsubRoom = null;
 let activeRoomId = null;
 let resolvingTurn = false;
+let replayingTurn = false;
+let lastReplayedTurnId = 0;
 let recordedResultFor = null;
 
 function subscribeLobbyAndRankings() {
@@ -218,9 +183,16 @@ function subscribeLobbyAndRankings() {
     }
     box.innerHTML = snap.docs.map(d => {
       const r = d.data();
+      const mon = r.hostMon || {};
       return `
-        <div style="display:flex; justify-content:space-between; align-items:center; padding:7px 0; border-bottom:1px dashed var(--ui-border);">
-          <span><strong>${esc(d.id)}</strong> · ${esc(r.hostName)} (${esc(r.hostMon?.name || '?')})</span>
+        <div class="room-row">
+          <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+            <div class="mon-avatar" style="width:40px; height:40px; font-size:20px;">${mon.image ? `<img src="${esc(mon.image)}" />` : esc(mon.emoji || '✨')}</div>
+            <div style="min-width:0;">
+              <div><strong style="color:var(--gold); letter-spacing:0.08em;">${esc(d.id)}</strong> · ${esc(r.hostName)}</div>
+              <div class="muted">${esc(mon.name || '?')}</div>
+            </div>
+          </div>
           <button class="btn btn-sm btn-primary" data-join="${esc(d.id)}">참가</button>
         </div>
       `;
@@ -241,15 +213,23 @@ function subscribeLobbyAndRankings() {
     }
     box.innerHTML = snap.docs.map((d, i) => {
       const r = d.data();
-      return `<div style="display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px dashed var(--ui-border);">
-        <span>${i + 1}. <strong>${esc(r.name || '익명')}</strong></span>
-        <span>${r.wins || 0}승 / ${r.losses || 0}패</span>
+      const topCls = i === 0 ? 'top1' : i === 1 ? 'top2' : i === 2 ? 'top3' : '';
+      return `<div class="rank-row">
+        <div><span class="rank-num ${topCls}">${i + 1}</span><strong>${esc(r.name || '익명')}</strong></div>
+        <span class="muted" style="font-weight:700;">${r.wins || 0}승 ${r.losses || 0}패</span>
       </div>`;
     }).join('');
   }, (err) => {
     document.getElementById('onRankingList').innerHTML = `<div class="muted">랭킹 오류: ${esc(err.message)}</div>`;
   });
 }
+
+function bindLoginBtn() {
+  document.getElementById('onLoginBtn')?.addEventListener('click', () =>
+    signInWithPopup(auth, provider).catch(err => alert('로그인 실패: ' + err.message))
+  );
+}
+bindLoginBtn();
 
 onAuthStateChanged(auth, (user) => {
   currentUser = user;
@@ -262,16 +242,14 @@ onAuthStateChanged(auth, (user) => {
     authArea.innerHTML = `<span class="muted" style="font-weight:700;">${esc(user.displayName || user.email)}</span>
       <button class="btn btn-sm" id="onLogoutBtn">로그아웃</button>`;
     document.getElementById('onLogoutBtn').addEventListener('click', () => signOut(auth));
-    hint.textContent = '로그인 완료! 방을 만들거나 대기방에 참가하세요.';
+    hint.textContent = '로그인 완료! 방을 만들거나 대기방에 참가하면 동일한 PokeRogue 연출로 실시간 대전이 시작됩니다.';
     lobby.style.display = activeRoomId ? 'none' : 'block';
     roomWrap.style.display = activeRoomId ? 'block' : 'none';
     syncOnlineMonSelect();
     subscribeLobbyAndRankings();
   } else {
     authArea.innerHTML = `<button class="btn btn-sm btn-primary" id="onLoginBtn">Google 로그인</button>`;
-    document.getElementById('onLoginBtn').addEventListener('click', () =>
-      signInWithPopup(auth, provider).catch(err => alert('로그인 실패: ' + err.message))
-    );
+    bindLoginBtn();
     hint.textContent = '실시간 방 만들기, 대기방 참가, 랭킹 기록을 사용하려면 Google 로그인을 해 주세요.';
     lobby.style.display = 'none';
     roomWrap.style.display = 'none';
@@ -281,9 +259,16 @@ onAuthStateChanged(auth, (user) => {
   }
 });
 
-document.getElementById('onLoginBtn')?.addEventListener('click', () =>
-  signInWithPopup(auth, provider).catch(err => alert('로그인 실패: ' + err.message))
-);
+document.getElementById('onCopyCodeBtn').addEventListener('click', () => {
+  if (!activeRoomId) return;
+  navigator.clipboard?.writeText(activeRoomId).then(() => {
+    playSfx('select');
+    const b = document.getElementById('onCopyCodeBtn');
+    const old = b.textContent;
+    b.textContent = '복사됨!';
+    setTimeout(() => { b.textContent = old; }, 1200);
+  }).catch(() => alert('방 코드: ' + activeRoomId));
+});
 
 function getSelectedMon() {
   const arr = loadRoster();
@@ -294,13 +279,16 @@ function getSelectedMon() {
 document.getElementById('onCreateRoomBtn').addEventListener('click', async () => {
   if (!currentUser) return alert('먼저 Google 로그인을 해 주세요.');
   const mon = getSelectedMon();
-  if (!mon) return alert('먼저 도감/제작 탭에서 포켓몬을 저장해 주세요.');
+  if (!mon) return alert('먼저 도감 탭에서 포켓몬을 저장해 주세요.');
+  playSfx('step');
   const code = makeCode();
   const clean = sanitizeMonForCloud(mon);
   const real = calcRealStats(clean.stats);
+  const biome = document.getElementById('onBiomeSelect').value || 'plains';
 
   await setDoc(doc(db, 'rooms', code), {
     status: 'waiting',
+    biome,
     hostUid: currentUser.uid,
     hostName: currentUser.displayName || 'Player 1',
     hostMon: clean,
@@ -316,7 +304,9 @@ document.getElementById('onCreateRoomBtn').addEventListener('click', async () =>
     guestStatus: null,
     guestStages: { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
     turn: 1,
+    turnId: 0,
     turnMoves: { host: null, guest: null },
+    lastEvents: [],
     logs: [`방 ${code} 생성됨. 상대방 대기 중...`],
     winnerUid: null,
     createdAt: serverTimestamp(),
@@ -333,7 +323,7 @@ document.getElementById('onJoinRoomBtn').addEventListener('click', () => {
 async function joinRoom(code) {
   if (!currentUser) return alert('먼저 Google 로그인을 해 주세요.');
   const mon = getSelectedMon();
-  if (!mon) return alert('먼저 도감/제작 탭에서 포켓몬을 저장해 주세요.');
+  if (!mon) return alert('먼저 도감 탭에서 포켓몬을 저장해 주세요.');
   const ref = doc(db, 'rooms', code);
   const snap = await getDoc(ref);
   if (!snap.exists()) return alert('존재하지 않는 방 코드입니다.');
@@ -341,6 +331,7 @@ async function joinRoom(code) {
   if (data.hostUid === currentUser.uid) { enterRoom(code); return; }
   if (data.status !== 'waiting' && data.guestUid !== currentUser.uid) return alert('이미 진행 중인 방입니다.');
 
+  playSfx('summon');
   const clean = sanitizeMonForCloud(mon);
   const real = calcRealStats(clean.stats);
   await updateDoc(ref, {
@@ -350,6 +341,8 @@ async function joinRoom(code) {
     guestMon: clean,
     guestReal: real,
     guestHp: real.hp,
+    guestStatus: null,
+    guestStages: { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
     logs: [...(data.logs || []), `${currentUser.displayName || 'Player 2'} (${clean.name}) 참가! 배틀 시작!`],
   });
   enterRoom(code);
@@ -358,13 +351,15 @@ async function joinRoom(code) {
 function enterRoom(code) {
   activeRoomId = code;
   recordedResultFor = null;
+  lastReplayedTurnId = 0;
+  replayingTurn = false;
   document.getElementById('onLobbyWrap').style.display = 'none';
   document.getElementById('onRoomWrap').style.display = 'block';
   document.getElementById('onActiveCode').textContent = code;
   if (unsubRoom) unsubRoom();
   unsubRoom = onSnapshot(doc(db, 'rooms', code), (snap) => {
     if (!snap.exists()) { leaveRoom(false); return; }
-    renderRoom(snap.data());
+    handleRoomSnapshot(snap.data());
   });
 }
 
@@ -383,7 +378,7 @@ async function leaveRoom(removeIfHost = true) {
   document.getElementById('onRoomWrap').style.display = 'none';
   if (currentUser) document.getElementById('onLobbyWrap').style.display = 'block';
 }
-document.getElementById('onLeaveRoomBtn').addEventListener('click', () => leaveRoom(true));
+document.getElementById('onLeaveRoomBtn').addEventListener('click', () => { playSfx('click'); leaveRoom(true); });
 
 async function recordRanking(isWin) {
   if (!currentUser) return;
@@ -396,65 +391,141 @@ async function recordRanking(isWin) {
   }, { merge: true });
 }
 
-function renderRoom(r) {
-  const isHost = currentUser && r.hostUid === currentUser.uid;
-  const myRole = isHost ? 'host' : 'guest';
-  const myMon = isHost ? r.hostMon : r.guestMon;
-  const oppMon = isHost ? r.guestMon : r.hostMon;
+function roleToVisualSide(role, myRole) {
+  return role === myRole ? 'p1' : 'p2';
+}
 
-  const statusEl = document.getElementById('onRoomStatus');
-  if (r.status === 'waiting') statusEl.textContent = `상대방 대기 중... (위 방 코드 ${activeRoomId}를 친구에게 공유하세요)`;
-  else if (r.status === 'finished') {
+function buildFighterFromRoom(r, role) {
+  const mon = role === 'host' ? r.hostMon : r.guestMon;
+  const real = role === 'host' ? r.hostReal : r.guestReal;
+  if (!mon || !real) return null;
+  return {
+    mon,
+    real,
+    maxHp: real.hp,
+    hp: role === 'host' ? r.hostHp : r.guestHp,
+    status: role === 'host' ? r.hostStatus : r.guestStatus,
+    stages: role === 'host' ? r.hostStages : r.guestStages,
+    trainer: role === 'host' ? r.hostName : r.guestName,
+  };
+}
+
+function renderRoomLogs(logs) {
+  const logEl = document.getElementById('onBattleLog');
+  logEl.innerHTML = (logs || []).map(l =>
+    `<div class="${String(l).startsWith('—') ? 'log-turn' : ''}">${esc(l)}</div>`
+  ).join('');
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function renderStaticRoomState(r, myRole) {
+  const oppRole = myRole === 'host' ? 'guest' : 'host';
+  const myFighter = buildFighterFromRoom(r, myRole);
+  const oppFighter = buildFighterFromRoom(r, oppRole);
+
+  onlineStage.setBiome(r.biome || 'plains');
+  onlineStage.renderFighter('p1', myFighter);
+  onlineStage.renderFighter('p2', oppFighter);
+
+  if (r.status === 'waiting') {
+    onlineStage.setDialog(`상대방을 기다리는 중입니다... 방 코드 [${activeRoomId}]를 공유하세요!`, '대기 중');
+    onlineStage.renderMoves([], null, true);
+  } else if (r.status === 'finished') {
     const won = r.winnerUid === currentUser.uid;
-    statusEl.textContent = won ? '🎉 승리했습니다! 랭킹에 기록되었습니다.' : '💀 패배했습니다. 랭킹에 기록되었습니다.';
+    onlineStage.setDialog(
+      won ? `🎉 승리했습니다! 전적이 랭킹에 기록되었습니다.` : `💀 패배했습니다. 다시 도전해 보세요!`,
+      '배틀 종료'
+    );
+    onlineStage.renderMoves([], null, true);
     if (recordedResultFor !== activeRoomId) {
       recordedResultFor = activeRoomId;
+      playSfx(won ? 'win' : 'faint');
       recordRanking(won).catch(() => {});
     }
   } else {
     const mySubmitted = r.turnMoves?.[myRole] !== null && r.turnMoves?.[myRole] !== undefined;
-    statusEl.textContent = mySubmitted ? `턴 ${r.turn} · 상대방 기술 선택 대기 중...` : `턴 ${r.turn} · 기술을 선택하세요!`;
+    onlineStage.setDialog(
+      mySubmitted ? `상대방의 기술 선택을 기다리는 중...` : `${myFighter.mon.name}의 기술을 선택하세요!`,
+      `온라인 턴 ${r.turn}`
+    );
+    onlineStage.renderMoves(
+      myFighter?.mon.moves || [],
+      oppFighter?.mon.types || [],
+      mySubmitted || replayingTurn,
+      (idx) => {
+        playSfx('click');
+        submitOnlineMove(myRole, idx);
+      }
+    );
+  }
+}
+
+async function replayEventsOnStage(events, myRole) {
+  replayingTurn = true;
+  onlineStage.renderMoves([], null, true);
+  for (const ev of events) {
+    const atkSide = ev.atkRole ? roleToVisualSide(ev.atkRole, myRole) : null;
+    const defSide = ev.defRole ? roleToVisualSide(ev.defRole, myRole) : null;
+
+    if (ev.type === 'move') {
+      onlineStage.setDialog(ev.text, `턴 연출 중...`);
+      if (atkSide) {
+        const cls = ev.cat === 'physical' ? (atkSide === 'p1' ? 'attack-p1' : 'attack-p2') : 'special-cast';
+        onlineStage.animSprite(atkSide, cls);
+      }
+      await sleep(280);
+    } else if (ev.type === 'miss') {
+      onlineStage.setDialog(ev.text);
+      if (defSide) onlineStage.spawnPopup(defSide, 'MISS', '#cbd5e1');
+      await sleep(460);
+    } else if (ev.type === 'immune') {
+      onlineStage.setDialog(ev.text);
+      if (defSide) onlineStage.spawnPopup(defSide, '무효!', '#cbd5e1');
+      await sleep(460);
+    } else if (ev.type === 'damage') {
+      const col = (TYPE_MAP[ev.moveType] || { color: '#fff' }).color;
+      if (defSide) {
+        onlineStage.animSprite(defSide, 'hit');
+        onlineStage.spawnSparks(defSide, col, ev.mult >= 2 ? 20 : 12);
+        if (ev.mult >= 2 || ev.crit) onlineStage.shakeStage();
+        playSfx(ev.crit ? 'crit' : ev.mult >= 2 ? 'super' : 'hit');
+        onlineStage.spawnPopup(defSide, `-${ev.dmg}${ev.crit ? '!' : ''}`, ev.crit ? '#f5c542' : ev.mult >= 2 ? '#ff8c66' : '#fff');
+        if (ev.sturdy) onlineStage.spawnPopup(defSide, '옹골참!', '#f5c542');
+      }
+      onlineStage.setDialog(ev.text);
+      await sleep(560);
+    } else if (ev.type === 'status' || ev.type === 'stage' || ev.type === 'heal' || ev.type === 'dot') {
+      const targetSide = roleToVisualSide(ev.targetRole, myRole);
+      if (ev.type === 'heal') playSfx('heal');
+      else if (ev.type === 'dot') playSfx('hit');
+      onlineStage.spawnPopup(targetSide, ev.popup, ev.color || '#f5c542');
+      onlineStage.setDialog(ev.text);
+      await sleep(360);
+    } else if (ev.type === 'faint') {
+      playSfx('faint');
+      onlineStage.setDialog(ev.text, '배틀 종료');
+      await sleep(450);
+    }
+  }
+  replayingTurn = false;
+}
+
+async function handleRoomSnapshot(r) {
+  const isHost = currentUser && r.hostUid === currentUser.uid;
+  const myRole = isHost ? 'host' : 'guest';
+
+  renderRoomLogs(r.logs);
+
+  // If a new resolved turn arrived, replay the exact same PokeRogue FX sequence!
+  const turnId = r.turnId || 0;
+  if (turnId > lastReplayedTurnId && Array.isArray(r.lastEvents) && r.lastEvents.length > 0 && !replayingTurn) {
+    lastReplayedTurnId = turnId;
+    await replayEventsOnStage(r.lastEvents, myRole);
   }
 
-  const hud = document.getElementById('onVersusHud');
-  const card = (label, name, mon, hp, real) => {
-    if (!mon) return `<div class="mon-card"><div class="muted">${label} 대기 중...</div></div>`;
-    const pct = Math.max(0, Math.min(100, (hp / real.hp) * 100));
-    const col = pct > 50 ? 'var(--hp-high)' : pct > 20 ? 'var(--hp-mid)' : 'var(--hp-low)';
-    return `<div class="mon-card">
-      <div class="mon-head">
-        <div class="mon-avatar">${mon.image ? `<img src="${esc(mon.image)}" />` : esc(mon.emoji || '✨')}</div>
-        <div><div class="mon-name">${esc(mon.name)}</div><div class="muted">${esc(name || label)}</div></div>
-      </div>
-      <div class="hp-bar-wrap"><div class="hp-bar" style="width:${pct}%; background:${col};"></div></div>
-      <div class="muted" style="text-align:right;">HP ${Math.max(0, hp)} / ${real.hp}</div>
-    </div>`;
-  };
-  hud.innerHTML = card('호스트', r.hostName, r.hostMon, r.hostHp, r.hostReal) +
-                  card('도전자', r.guestName, r.guestMon, r.guestHp, r.guestReal);
+  renderStaticRoomState(r, myRole);
 
-  const moveArea = document.getElementById('onMoveArea');
-  if (r.status === 'playing' && myMon) {
-    const mySubmitted = r.turnMoves?.[myRole] !== null && r.turnMoves?.[myRole] !== undefined;
-    moveArea.innerHTML = myMon.moves.map((m, idx) => {
-      const t = TYPE_MAP[m.type] || { ko: m.type, color: '#666' };
-      return `<button class="move-btn" style="background:${t.color}" data-midx="${idx}" ${mySubmitted ? 'disabled' : ''}>
-        <div class="move-btn-title"><span>${esc(m.name)}</span><span class="eff-tag">${t.ko}</span></div>
-        <div class="move-btn-meta"><span>${m.cat === 'physical' ? '물리' : m.cat === 'special' ? '특수' : '변화'}</span><span>위력 ${m.power || '-'}</span></div>
-      </button>`;
-    }).join('');
-    moveArea.querySelectorAll('[data-midx]').forEach(btn => {
-      btn.addEventListener('click', () => submitOnlineMove(myRole, Number(btn.dataset.midx)));
-    });
-  } else {
-    moveArea.innerHTML = '';
-  }
-
-  const logEl = document.getElementById('onBattleLog');
-  logEl.innerHTML = (r.logs || []).map(l => `<div>${esc(l)}</div>`).join('');
-  logEl.scrollTop = logEl.scrollHeight;
-
-  // Host resolves turn when both moves are submitted
+  // Host resolves turn when both players have submitted
   if (isHost && r.status === 'playing' && !resolvingTurn &&
       r.turnMoves?.host !== null && r.turnMoves?.host !== undefined &&
       r.turnMoves?.guest !== null && r.turnMoves?.guest !== undefined) {
@@ -470,78 +541,178 @@ async function submitOnlineMove(role, moveIdx) {
 }
 
 async function resolveOnlineTurn(roomId, r) {
-  const mH = r.hostMon.moves[r.turnMoves.host];
-  const mG = r.guestMon.moves[r.turnMoves.guest];
-  let hostHp = r.hostHp, guestHp = r.guestHp;
-  const hostStages = { ...(r.hostStages || { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 }) };
-  const guestStages = { ...(r.guestStages || { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 }) };
+  const state = {
+    host: { mon: r.hostMon, real: r.hostReal, hp: r.hostHp, status: r.hostStatus || null, stages: { ...(r.hostStages || { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 }) }, name: r.hostName, uid: r.hostUid },
+    guest: { mon: r.guestMon, real: r.guestReal, hp: r.guestHp, status: r.guestStatus || null, stages: { ...(r.guestStages || { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 }) }, name: r.guestName, uid: r.guestUid },
+  };
+  const mH = state.host.mon.moves[r.turnMoves.host];
+  const mG = state.guest.mon.moves[r.turnMoves.guest];
   const logs = [...(r.logs || []), `— 턴 ${r.turn} —`];
+  const events = [];
   let status = 'playing', winnerUid = null;
 
-  function applyHit(atkMon, atkReal, atkSt, defMon, defReal, defSt, defHp, move) {
+  function runMove(atkRole, defRole, move) {
+    if (status !== 'playing') return;
+    const atk = state[atkRole], def = state[defRole];
+    if (atk.hp <= 0) return;
+
+    if (atk.status === 'paralyze' && Math.random() < 0.25) {
+      const msg = `${atk.mon.name}은(는) 몸이 저려서 움직일 수 없었다!`;
+      logs.push(msg);
+      events.push({ type: 'status', targetRole: atkRole, popup: '마비!', color: '#f2c94c', text: msg });
+      return;
+    }
+
+    const useMsg = `${atk.mon.name}의 ${move.name}!`;
+    logs.push(useMsg);
+    events.push({ type: 'move', atkRole, defRole, cat: move.cat, text: useMsg });
+
+    if (Math.random() * 100 > (move.acc || 100)) {
+      const msg = `하지만 ${def.mon.name}에게는 빗나갔다!`;
+      logs.push(msg);
+      events.push({ type: 'miss', defRole, text: msg });
+      return;
+    }
+
     if (move.cat === 'status') {
-      logs.push(`${atkMon.name}의 ${move.name}! (변화기)`);
-      if (move.effect === 'heal') {
-        const heal = Math.floor(atkReal.hp * 0.5);
-        logs.push(`${atkMon.name} HP +${heal}`);
-        return { defHp, atkHeal: heal };
-      }
-      if (move.effect === 'atk_up') { atkSt.atk = Math.min(6, atkSt.atk + 2); logs.push(`${atkMon.name} 공격 +2!`); }
-      if (move.effect === 'spa_up') { atkSt.spa = Math.min(6, atkSt.spa + 2); logs.push(`${atkMon.name} 특공 +2!`); }
-      if (move.effect === 'spe_up') { atkSt.spe = Math.min(6, atkSt.spe + 2); logs.push(`${atkMon.name} 스피드 +2!`); }
-      return { defHp, atkHeal: 0 };
+      applyEff(atkRole, defRole, move.effect, true);
+      return;
     }
-    const mult = getTypeMult(move.type, defMon.types);
-    if (mult === 0 || (move.type === 'ground' && defMon.ability === 'levitate')) {
-      logs.push(`${atkMon.name}의 ${move.name}! 하지만 효과가 없었다.`);
-      return { defHp, atkHeal: 0 };
+    if (move.type === 'ground' && def.mon.ability === 'levitate') {
+      const msg = `${def.mon.name}의 특성 [부유]로 효과가 없었다!`;
+      logs.push(msg);
+      events.push({ type: 'immune', defRole, text: msg });
+      return;
     }
+    const mult = getTypeMult(move.type, def.mon.types);
+    if (mult === 0) {
+      const msg = `${def.mon.name}에게는 효과가 없는 것 같다...`;
+      logs.push(msg);
+      events.push({ type: 'immune', defRole, text: msg });
+      return;
+    }
+
+    let power = move.power;
+    if (atk.mon.ability === 'technician' && power <= 60) power *= 1.5;
+    if (atk.mon.ability === 'blaze' && atk.hp <= atk.real.hp / 3 && atk.mon.types.includes(move.type)) power *= 1.5;
+
     const isPhys = move.cat === 'physical';
-    let a = isPhys ? atkReal.atk * stageMult(atkSt.atk) : atkReal.spa * stageMult(atkSt.spa);
-    let d = isPhys ? defReal.def * stageMult(defSt.def) : defReal.spd * stageMult(defSt.spd);
-    if (isPhys && atkMon.ability === 'hugepower') a *= 1.5;
-    const stab = atkMon.types.includes(move.type) ? (atkMon.ability === 'adapt' ? 2.0 : 1.5) : 1.0;
+    let a = isPhys ? atk.real.atk * stageMult(atk.stages.atk) : atk.real.spa * stageMult(atk.stages.spa);
+    let d = isPhys ? def.real.def * stageMult(def.stages.def) : def.real.spd * stageMult(def.stages.spd);
+    if (isPhys && atk.mon.ability === 'hugepower') a *= 1.5;
+    if (isPhys && atk.status === 'burn') a *= 0.5;
+
     const crit = Math.random() < 0.0625;
-    let dmg = Math.floor(((((2 * 50) / 5 + 2) * move.power * (a / d)) / 50 + 2) * stab * mult * (crit ? 1.5 : 1) * (0.85 + Math.random() * 0.15));
-    if (defMon.ability === 'multiscale' && defHp === defReal.hp) dmg = Math.floor(dmg * 0.5);
+    const stab = atk.mon.types.includes(move.type) ? (atk.mon.ability === 'adapt' ? 2.0 : 1.5) : 1.0;
+    let dmg = Math.floor(((((2 * 50) / 5 + 2) * power * (a / d)) / 50 + 2) * stab * mult * (crit ? 1.5 : 1) * (0.85 + Math.random() * 0.15));
+    if (def.mon.ability === 'multiscale' && def.hp === def.real.hp) dmg = Math.floor(dmg * 0.5);
     dmg = Math.max(1, dmg);
-    if (defMon.ability === 'sturdy' && defHp === defReal.hp && dmg >= defHp) dmg = defHp - 1;
-    const nextHp = Math.max(0, defHp - dmg);
-    logs.push(`${atkMon.name}의 ${move.name}! ${defMon.name}에게 ${dmg} 피해${crit ? ' (급소!)' : ''}${mult >= 2 ? ' (효과 굉장!)' : ''}`);
-    return { defHp: nextHp, atkHeal: 0 };
+
+    let sturdy = false;
+    if (def.mon.ability === 'sturdy' && def.hp === def.real.hp && dmg >= def.hp) { dmg = def.hp - 1; sturdy = true; }
+    def.hp = Math.max(0, def.hp - dmg);
+
+    const tags = [];
+    if (crit) tags.push('급소!');
+    if (mult >= 2) tags.push('효과 굉장!');
+    else if (mult < 1) tags.push('효과 별로');
+    if (sturdy) tags.push('옹골참!');
+    const dmgMsg = `${def.mon.name}에게 ${dmg} 피해! ${tags.join(' ')}`.trim();
+    logs.push(dmgMsg);
+    events.push({ type: 'damage', atkRole, defRole, moveType: move.type, dmg, crit, mult, sturdy, text: dmgMsg });
+
+    if (def.hp > 0 && move.effect && move.effect !== 'none') applyEff(atkRole, defRole, move.effect, false);
+    if (def.hp <= 0) {
+      status = 'finished'; winnerUid = atk.uid;
+      const fMsg = `${def.mon.name}은(는) 쓰러졌다! ${atk.name}의 승리!`;
+      logs.push(fMsg);
+      events.push({ type: 'faint', defRole, text: fMsg });
+    }
   }
 
-  const hSpe = r.hostReal.spe * stageMult(hostStages.spe);
-  const gSpe = r.guestReal.spe * stageMult(guestStages.spe);
+  function applyEff(atkRole, defRole, effect, guaranteed) {
+    const atk = state[atkRole], def = state[defRole];
+    const chance = guaranteed ? 1 : (effect === 'poison' ? 0.4 : 0.3);
+    if (effect === 'burn' && !def.status && Math.random() < chance) {
+      def.status = 'burn'; const msg = `${def.mon.name} 화상!`; logs.push(msg);
+      events.push({ type: 'status', targetRole: defRole, popup: '화상!', color: '#e06636', text: msg });
+    } else if (effect === 'paralyze' && !def.status && Math.random() < chance) {
+      def.status = 'paralyze'; const msg = `${def.mon.name} 마비!`; logs.push(msg);
+      events.push({ type: 'status', targetRole: defRole, popup: '마비!', color: '#f2c94c', text: msg });
+    } else if (effect === 'poison' && !def.status && Math.random() < chance) {
+      def.status = 'poison'; const msg = `${def.mon.name} 독!`; logs.push(msg);
+      events.push({ type: 'status', targetRole: defRole, popup: '독!', color: '#a66bc9', text: msg });
+    } else if (effect === 'atk_up') {
+      atk.stages.atk = Math.min(6, atk.stages.atk + 2); const msg = `${atk.mon.name} 공격 +2!`; logs.push(msg);
+      events.push({ type: 'stage', targetRole: atkRole, popup: '공격 +2', color: '#f5c542', text: msg });
+    } else if (effect === 'spa_up') {
+      atk.stages.spa = Math.min(6, atk.stages.spa + 2); const msg = `${atk.mon.name} 특공 +2!`; logs.push(msg);
+      events.push({ type: 'stage', targetRole: atkRole, popup: '특공 +2', color: '#f5c542', text: msg });
+    } else if (effect === 'spe_up') {
+      atk.stages.spe = Math.min(6, atk.stages.spe + 2); const msg = `${atk.mon.name} 스핏 +2!`; logs.push(msg);
+      events.push({ type: 'stage', targetRole: atkRole, popup: '스핏 +2', color: '#f5c542', text: msg });
+    } else if (effect === 'def_down' && Math.random() < (guaranteed ? 1 : 0.5)) {
+      def.stages.def = Math.max(-6, def.stages.def - 1); const msg = `${def.mon.name} 방어 -1!`; logs.push(msg);
+      events.push({ type: 'stage', targetRole: defRole, popup: '방어 -1', color: '#ff8c85', text: msg });
+    } else if (effect === 'heal') {
+      const heal = Math.floor(atk.real.hp * 0.5);
+      atk.hp = Math.min(atk.real.hp, atk.hp + heal); const msg = `${atk.mon.name} HP +${heal}!`; logs.push(msg);
+      events.push({ type: 'heal', targetRole: atkRole, popup: `+${heal}`, color: '#35d06e', text: msg });
+    }
+  }
+
+  function endTurn(role, oppRole) {
+    if (status !== 'playing') return;
+    const f = state[role], opp = state[oppRole];
+    if (f.status === 'burn' || f.status === 'poison') {
+      const dot = Math.max(1, Math.floor(f.real.hp / 16));
+      f.hp = Math.max(0, f.hp - dot);
+      const msg = `${f.mon.name} ${STATUS_META[f.status].ko} 피해 (-${dot})`; logs.push(msg);
+      events.push({ type: 'dot', targetRole: role, popup: `-${dot}`, color: STATUS_META[f.status].color, text: msg });
+      if (f.hp <= 0) {
+        status = 'finished'; winnerUid = opp.uid;
+        const fMsg = `${f.mon.name} 쓰러짐! ${opp.name} 승리!`; logs.push(fMsg);
+        events.push({ type: 'faint', defRole: role, text: fMsg });
+        return;
+      }
+    }
+    if (f.mon.ability === 'speedboost') {
+      f.stages.spe = Math.min(6, f.stages.spe + 1);
+      const msg = `${f.mon.name} [가속] 스핏 +1`; logs.push(msg);
+      events.push({ type: 'stage', targetRole: role, popup: '스핏 +1', color: '#7dd3fc', text: msg });
+    }
+    if (f.mon.ability === 'regenerator' && f.hp < f.real.hp) {
+      const heal = Math.max(1, Math.floor(f.real.hp / 16));
+      f.hp = Math.min(f.real.hp, f.hp + heal);
+      const msg = `${f.mon.name} [재생력] HP +${heal}`; logs.push(msg);
+      events.push({ type: 'heal', targetRole: role, popup: `+${heal}`, color: '#35d06e', text: msg });
+    }
+  }
+
+  const hSpe = state.host.real.spe * stageMult(state.host.stages.spe) * (state.host.status === 'paralyze' ? 0.5 : 1);
+  const gSpe = state.guest.real.spe * stageMult(state.guest.stages.spe) * (state.guest.status === 'paralyze' ? 0.5 : 1);
   const hostFirst = (mH.priority || 0) !== (mG.priority || 0)
     ? (mH.priority || 0) > (mG.priority || 0)
     : hSpe >= gSpe;
 
-  if (hostFirst) {
-    const res1 = applyHit(r.hostMon, r.hostReal, hostStages, r.guestMon, r.guestReal, guestStages, guestHp, mH);
-    guestHp = res1.defHp; hostHp = Math.min(r.hostReal.hp, hostHp + res1.atkHeal);
-    if (guestHp <= 0) { status = 'finished'; winnerUid = r.hostUid; logs.push(`${r.guestMon.name} 쓰러짐! ${r.hostName} 승리!`); }
-    else {
-      const res2 = applyHit(r.guestMon, r.guestReal, guestStages, r.hostMon, r.hostReal, hostStages, hostHp, mG);
-      hostHp = res2.defHp; guestHp = Math.min(r.guestReal.hp, guestHp + res2.atkHeal);
-      if (hostHp <= 0) { status = 'finished'; winnerUid = r.guestUid; logs.push(`${r.hostMon.name} 쓰러짐! ${r.guestName} 승리!`); }
-    }
-  } else {
-    const res1 = applyHit(r.guestMon, r.guestReal, guestStages, r.hostMon, r.hostReal, hostStages, hostHp, mG);
-    hostHp = res1.defHp; guestHp = Math.min(r.guestReal.hp, guestHp + res1.atkHeal);
-    if (hostHp <= 0) { status = 'finished'; winnerUid = r.guestUid; logs.push(`${r.hostMon.name} 쓰러짐! ${r.guestName} 승리!`); }
-    else {
-      const res2 = applyHit(r.hostMon, r.hostReal, hostStages, r.guestMon, r.guestReal, guestStages, guestHp, mH);
-      guestHp = res2.defHp; hostHp = Math.min(r.hostReal.hp, hostHp + res2.atkHeal);
-      if (guestHp <= 0) { status = 'finished'; winnerUid = r.hostUid; logs.push(`${r.guestMon.name} 쓰러짐! ${r.hostName} 승리!`); }
-    }
-  }
+  if (hostFirst) { runMove('host', 'guest', mH); runMove('guest', 'host', mG); }
+  else { runMove('guest', 'host', mG); runMove('host', 'guest', mH); }
+  endTurn('host', 'guest');
+  endTurn('guest', 'host');
 
   await updateDoc(doc(db, 'rooms', roomId), {
-    hostHp, guestHp, hostStages, guestStages,
-    status, winnerUid,
+    hostHp: state.host.hp,
+    guestHp: state.guest.hp,
+    hostStatus: state.host.status,
+    guestStatus: state.guest.status,
+    hostStages: state.host.stages,
+    guestStages: state.guest.stages,
+    status,
+    winnerUid,
     turn: r.turn + 1,
+    turnId: (r.turnId || 0) + 1,
+    lastEvents: events,
     turnMoves: { host: null, guest: null },
-    logs: logs.slice(-40),
+    logs: logs.slice(-50),
   });
 }
