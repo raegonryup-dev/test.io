@@ -234,6 +234,21 @@ export function createFirebaseAdapter() {
         } catch {
           sess.mapLinks = [];
         }
+        try {
+          sess.scenes = sess.scenesJson ? JSON.parse(sess.scenesJson) : (Array.isArray(sess.scenes) ? sess.scenes : []);
+        } catch {
+          sess.scenes = [];
+        }
+        try {
+          sess.npcs = sess.npcsJson ? JSON.parse(sess.npcsJson) : (Array.isArray(sess.npcs) ? sess.npcs : []);
+        } catch {
+          sess.npcs = [];
+        }
+        try {
+          sess.battleTemplates = sess.battleTemplatesJson ? JSON.parse(sess.battleTemplatesJson) : (Array.isArray(sess.battleTemplates) ? sess.battleTemplates : []);
+        } catch {
+          sess.battleTemplates = [];
+        }
         const isGm = sess.gmUid === user.uid;
         emitState({ session: sess, isGm, role: isGm ? 'gm' : 'player' });
       },
@@ -265,7 +280,16 @@ export function createFirebaseAdapter() {
       } else if (Array.isArray(docData.portals)) {
         portals = docData.portals;
       }
-      return { ...docData, portals };
+      let shapes = [];
+      if (docData.shapesJson) {
+        try {
+          const parsed = JSON.parse(docData.shapesJson);
+          if (Array.isArray(parsed)) shapes = parsed;
+        } catch {}
+      } else if (Array.isArray(docData.shapes)) {
+        shapes = docData.shapes;
+      }
+      return { ...docData, portals, shapes };
     }
 
     const watchCol = (sub, key) => {
@@ -559,7 +583,11 @@ export function createFirebaseAdapter() {
     const portals = Array.isArray(mapObj.portals)
       ? mapObj.portals
       : (Array.isArray(prev?.portals) ? prev.portals : []);
+    const shapes = Array.isArray(mapObj.shapes)
+      ? mapObj.shapes
+      : (Array.isArray(prev?.shapes) ? prev.shapes : []);
     const portalsJson = JSON.stringify(portals).slice(0, 120000);
+    const shapesJson = JSON.stringify(shapes).slice(0, 80000);
     const payload = {
       name: String(mapObj.name || prev?.name || '새 맵').trim().slice(0, 80) || '새 맵',
       imageUrl,
@@ -568,6 +596,7 @@ export function createFirebaseAdapter() {
       gridEnabled: (mapObj.gridEnabled ?? prev?.gridEnabled) !== false,
       gridSize: safeInt(mapObj.gridSize ?? prev?.gridSize, 24, 160, 64),
       portalsJson,
+      shapesJson,
       updatedAt: serverTimestamp(),
     };
     const gx = mapObj.graphX !== undefined ? mapObj.graphX : prev?.graphX;
@@ -599,6 +628,45 @@ export function createFirebaseAdapter() {
     try {
       await updateDoc(doc(db, 'sessions', currentSessionId), {
         mapLinksJson: JSON.stringify(safeLinks).slice(0, 20000),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  }
+
+  async function setScenes(scenes) {
+    if (!currentSessionId || !localState.isGm) return;
+    const path = `sessions/${currentSessionId}`;
+    try {
+      await updateDoc(doc(db, 'sessions', currentSessionId), {
+        scenesJson: JSON.stringify(Array.isArray(scenes) ? scenes : []).slice(0, 120000),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  }
+
+  async function setNpcs(npcs) {
+    if (!currentSessionId || !localState.isGm) return;
+    const path = `sessions/${currentSessionId}`;
+    try {
+      await updateDoc(doc(db, 'sessions', currentSessionId), {
+        npcsJson: JSON.stringify(Array.isArray(npcs) ? npcs : []).slice(0, 80000),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  }
+
+  async function setBattleTemplates(templates) {
+    if (!currentSessionId || !localState.isGm) return;
+    const path = `sessions/${currentSessionId}`;
+    try {
+      await updateDoc(doc(db, 'sessions', currentSessionId), {
+        battleTemplatesJson: JSON.stringify(Array.isArray(templates) ? templates : []).slice(0, 40000),
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
@@ -1151,6 +1219,9 @@ export function createFirebaseAdapter() {
     upsertMap,
     setActiveMap,
     setMapLinks,
+    setScenes,
+    setNpcs,
+    setBattleTemplates,
     setImpactMode,
     deleteMap,
     upsertToken,

@@ -388,15 +388,82 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
     ctx.lineWidth = Math.max(2, 2.5 / zoom);
     ctx.strokeRect(0, 0, w, h);
 
-    // Interactive Portal / Situation Scene Pins
+    // Basic Map Shapes / Props (under portals & tokens)
+    const shapes = Array.isArray(state.map?.shapes) ? state.map.shapes : [];
+    for (const sh of shapes) {
+      const sx = sh.id === dragShapeId && dragShapePos ? dragShapePos.x : (Number(sh.x) || 200);
+      const sy = sh.id === dragShapeId && dragShapePos ? dragShapePos.y : (Number(sh.y) || 200);
+      const sw = Math.max(16, Number(sh.w) || 120);
+      const shh = Math.max(16, Number(sh.h) || 80);
+      const col = sh.color || '#64748b';
+
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.fillStyle = col;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.72;
+
+      if (sh.kind === 'circle') {
+        ctx.beginPath();
+        ctx.ellipse(0, 0, sw / 2, shh / 2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 0.9;
+        ctx.stroke();
+      } else if (sh.kind === 'triangle') {
+        ctx.beginPath();
+        ctx.moveTo(0, -shh / 2);
+        ctx.lineTo(sw / 2, shh / 2);
+        ctx.lineTo(-sw / 2, shh / 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 0.9;
+        ctx.stroke();
+      } else if (sh.kind === 'line') {
+        ctx.globalAlpha = 0.95;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = Math.max(4, Math.min(18, shh * 0.16));
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-sw / 2, 0);
+        ctx.lineTo(sw / 2, 0);
+        ctx.stroke();
+        // Arrow tip
+        ctx.beginPath();
+        ctx.moveTo(sw / 2 - 14, -10);
+        ctx.lineTo(sw / 2, 0);
+        ctx.lineTo(sw / 2 - 14, 10);
+        ctx.stroke();
+      } else {
+        drawRoundedRect(-sw / 2, -shh / 2, sw, shh, 8);
+        ctx.fill();
+        ctx.globalAlpha = 0.9;
+        ctx.stroke();
+      }
+
+      if (sh.label) {
+        ctx.globalAlpha = 1;
+        ctx.font = '700 12px -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#0f1218';
+        ctx.fillText(String(sh.label).slice(0, 20), 1, 1);
+        ctx.fillStyle = '#fffdf8';
+        ctx.fillText(String(sh.label).slice(0, 20), 0, 0);
+      }
+      ctx.restore();
+    }
+
+    // Interactive Portal / Situation Scene / Battle Scene Pins
     const portals = Array.isArray(state.map?.portals) ? state.map.portals : [];
     for (const pt of portals) {
       const px = pt.id === dragPortalId && dragPortalPos ? dragPortalPos.x : (Number(pt.x) || 200);
       const py = pt.id === dragPortalId && dragPortalPos ? dragPortalPos.y : (Number(pt.y) || 200);
       const pr = 26;
       const isScene = pt.kind === 'scene';
-      const pinColor = isScene ? '#e0a52c' : '#2dd4bf';
-      const bgFill = isScene ? 'rgba(42, 30, 12, 0.92)' : 'rgba(12, 36, 40, 0.92)';
+      const isBattle = pt.kind === 'battle';
+      const pinColor = isBattle ? '#ef4444' : (isScene ? '#e0a52c' : '#2dd4bf');
+      const bgFill = isBattle ? 'rgba(48, 12, 16, 0.94)' : (isScene ? 'rgba(42, 30, 12, 0.92)' : 'rgba(12, 36, 40, 0.92)');
 
       ctx.save();
       ctx.translate(px, py);
@@ -404,13 +471,23 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       // Outer luminous ring
       ctx.beginPath();
       ctx.arc(0, 0, pr + 4, 0, Math.PI * 2);
-      ctx.strokeStyle = isScene ? 'rgba(224, 165, 44, 0.45)' : 'rgba(45, 212, 191, 0.45)';
+      ctx.strokeStyle = isBattle ? 'rgba(239, 68, 68, 0.5)' : (isScene ? 'rgba(224, 165, 44, 0.45)' : 'rgba(45, 212, 191, 0.45)');
       ctx.lineWidth = 3;
       ctx.stroke();
 
-      // Pin disc
+      // Pin disc (diamond for battle, rounded square for scene, circle for map portal)
       ctx.beginPath();
-      ctx.arc(0, 0, pr, 0, Math.PI * 2);
+      if (isBattle) {
+        ctx.moveTo(0, -pr - 3);
+        ctx.lineTo(pr + 3, 0);
+        ctx.lineTo(0, pr + 3);
+        ctx.lineTo(-pr - 3, 0);
+        ctx.closePath();
+      } else if (isScene) {
+        drawRoundedRect(-pr, -pr, pr * 2, pr * 2, 12);
+      } else {
+        ctx.arc(0, 0, pr, 0, Math.PI * 2);
+      }
       ctx.fillStyle = bgFill;
       ctx.fill();
       ctx.strokeStyle = pinColor;
@@ -421,10 +498,10 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       ctx.font = '20px -apple-system, BlinkMacSystemFont, "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(pt.icon || (isScene ? '🛒' : '🚪'), 0, 1);
+      ctx.fillText(pt.icon || (isBattle ? '⚔' : (isScene ? '🛒' : '🚪')), 0, 1);
 
       // Label pill below pin
-      const pLabel = String(pt.name || (isScene ? '상황 씬' : '포탈')).slice(0, 18);
+      const pLabel = String(pt.name || (isBattle ? '배틀 씬' : (isScene ? '상황 씬' : '포탈'))).slice(0, 18);
       ctx.font = '800 12px -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif';
       const tw = ctx.measureText(pLabel).width;
       const pw = tw + 14;
@@ -442,6 +519,29 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       ctx.restore();
     }
 
+    function traceTokenShape(kind, radius) {
+      ctx.beginPath();
+      if (kind === 'monster') {
+        // Faceted spiky octagon silhouette for Monsters
+        const pts = 8;
+        for (let i = 0; i < pts * 2; i += 1) {
+          const ang = (Math.PI * i) / pts - Math.PI / 2;
+          const rr = i % 2 === 0 ? radius * 1.08 : radius * 0.90;
+          const px = Math.cos(ang) * rr;
+          const py = Math.sin(ang) * rr;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+      } else if (kind === 'npc') {
+        // Rounded squircle / shield badge for NPCs
+        drawRoundedRect(-radius * 0.96, -radius * 0.96, radius * 1.92, radius * 1.92, radius * 0.42);
+      } else {
+        // Classic crisp circle for Player Characters
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      }
+    }
+
     // Tokens
     const nowMs = performance.now();
     const tokens = getVisibleTokens();
@@ -457,7 +557,7 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       ctx.save();
       ctx.translate(tx, ty);
 
-      // Post-cut-in LoL-style Rank-Up Aura behind token
+      // Post-cut-in subtle energy convergence aura
       const fx = tokenEffects.get(tok.id);
       if (fx) {
         if (nowMs - fx.startAt >= fx.duration) {
@@ -469,9 +569,8 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
 
       // Selection / target indicator ring
       if (isSelected || isTargeted) {
-        ctx.beginPath();
-        ctx.arc(0, 0, r + 6, 0, Math.PI * 2);
-        ctx.strokeStyle = isTargeted ? '#e05252' : '#d4a039';
+        traceTokenShape(tok.kind, r + 6);
+        ctx.strokeStyle = isTargeted ? '#ef4444' : '#d4a039';
         ctx.lineWidth = 3.5;
         ctx.stroke();
       }
@@ -481,31 +580,28 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       ctx.shadowColor = 'rgba(0,0,0,0.48)';
       ctx.shadowBlur = tok.id === dragTokenId ? 18 : 8;
       ctx.shadowOffsetY = tok.id === dragTokenId ? 6 : 3;
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      traceTokenShape(tok.kind, r);
       ctx.fillStyle = ringColor;
       ctx.fill();
       ctx.restore();
 
       // Clipped interior avatar or initials
       ctx.save();
-      ctx.beginPath();
-      ctx.arc(0, 0, r - 3, 0, Math.PI * 2);
+      traceTokenShape(tok.kind, r - 3);
       ctx.clip();
 
       const tImg = tok.imageUrl ? loadImage(tok.imageUrl) : null;
       if (tImg && tImg.complete && !tImg._broken && tImg.naturalWidth > 0) {
-        // Cover-fit image inside circle
         const aspect = tImg.naturalWidth / tImg.naturalHeight;
-        const inner = (r - 3) * 2;
+        const inner = (r - 2) * 2.1;
         let dw = inner;
         let dh = inner;
         if (aspect > 1) dw = inner * aspect;
         else dh = inner / aspect;
         ctx.drawImage(tImg, -dw / 2, -dh / 2, dw, dh);
       } else {
-        ctx.fillStyle = isLight ? '#2c333f' : '#1b2029';
-        ctx.fillRect(-r, -r, r * 2, r * 2);
+        ctx.fillStyle = isLight ? '#2c333f' : (tok.kind === 'monster' ? '#2a1216' : (tok.kind === 'npc' ? '#132729' : '#1b2029'));
+        ctx.fillRect(-r * 1.2, -r * 1.2, r * 2.4, r * 2.4);
         ctx.fillStyle = '#f8f5ec';
         ctx.font = `800 ${Math.max(12, Math.round(r * 0.78))}px -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif`;
         ctx.textAlign = 'center';
@@ -514,12 +610,29 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       }
       ctx.restore();
 
-      // Outer crisp ring
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.strokeStyle = isMine ? '#f6d57a' : ringColor;
-      ctx.lineWidth = isMine ? 3.5 : 3;
+      // Outer crisp distinct border
+      traceTokenShape(tok.kind, r);
+      ctx.strokeStyle = isMine ? '#f6d57a' : (tok.kind === 'monster' ? '#ff6b6b' : (tok.kind === 'npc' ? '#2dd4bf' : ringColor));
+      ctx.lineWidth = isMine ? 3.8 : 3.2;
       ctx.stroke();
+
+      // Small corner kind badge so PC / Monster / NPC are unmistakable
+      if (tok.kind === 'monster' || tok.kind === 'npc') {
+        const bx = r * 0.72;
+        const by = -r * 0.72;
+        ctx.fillStyle = tok.kind === 'monster' ? '#dc2626' : '#0f766e';
+        ctx.beginPath();
+        ctx.arc(bx, by, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 9px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(tok.kind === 'monster' ? 'M' : 'N', bx, by + 0.5);
+      }
 
       // Nameplate pill (top)
       const label = String(tok.name || '').slice(0, 14);
@@ -579,6 +692,8 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       ctx.restore();
     }
 
+    drawPings(nowMs);
+
     ctx.restore();
   }
 
@@ -593,11 +708,79 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
     return Math.round((val - gridSize / 2) / gridSize) * gridSize + gridSize / 2;
   }
 
+  // Active Ping Ripples
+  const pings = [];
+
+  function drawPings(nowMs) {
+    for (let i = pings.length - 1; i >= 0; i -= 1) {
+      const pg = pings[i];
+      const t = (nowMs - pg.startAt) / pg.duration;
+      if (t >= 1) {
+        pings.splice(i, 1);
+        continue;
+      }
+      ctx.save();
+      ctx.translate(pg.x, pg.y);
+      const maxR = 115;
+      for (let rIdx = 0; rIdx < 3; rIdx += 1) {
+        const lt = clamp((t - rIdx * 0.16) / 0.68, 0, 1);
+        if (lt <= 0 || lt >= 1) continue;
+        const rad = 8 + easeOutCubic(lt) * maxR;
+        ctx.beginPath();
+        ctx.arc(0, 0, rad, 0, Math.PI * 2);
+        ctx.strokeStyle = pg.color || '#f6cf6b';
+        ctx.lineWidth = Math.max(1.5, (1 - lt) * 6);
+        ctx.globalAlpha = (1 - lt) * 0.92;
+        ctx.stroke();
+      }
+      // Center dot & sender label
+      const fade = t < 0.7 ? 1 : (1 - t) / 0.3;
+      ctx.globalAlpha = Math.max(0, fade);
+      ctx.fillStyle = pg.color || '#f6cf6b';
+      ctx.beginPath();
+      ctx.arc(0, 0, 7, 0, Math.PI * 2);
+      ctx.fill();
+      if (pg.label) {
+        ctx.font = '800 12px -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif';
+        const tw = ctx.measureText(pg.label).width;
+        const pw = tw + 12;
+        ctx.fillStyle = 'rgba(12, 15, 20, 0.88)';
+        drawRoundedRect(-pw / 2, -32, pw, 20, 6);
+        ctx.fill();
+        ctx.fillStyle = '#fff9e6';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(pg.label, 0, -22);
+      }
+      ctx.restore();
+    }
+    if (pings.length > 0) scheduleRender();
+  }
+
+  function isGmUser() {
+    return Boolean(state.isGm || state.role === 'gm');
+  }
+
   let dragPortalId = null;
   let dragPortalPos = null;
+  let dragPortalOrig = null;
+  let dragShapeId = null;
+  let dragShapePos = null;
+  let dragShapeOrig = null;
+  let dragTokenOrig = null;
   let pointerDownScreen = null;
   let pointerDownToken = null;
   let pointerDownPortal = null;
+  let pointerDownShape = null;
+  let pingHoldTimer = null;
+  let pingFiredThisPress = false;
+
+  function cancelPingTimer() {
+    if (pingHoldTimer) {
+      clearTimeout(pingHoldTimer);
+      pingHoldTimer = null;
+    }
+  }
 
   function worldToScreen(wx, wy) {
     return {
@@ -612,7 +795,20 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       const pt = portals[i];
       const dx = wx - (Number(pt.x) || 0);
       const dy = wy - (Number(pt.y) || 0);
-      if (Math.hypot(dx, dy) <= 30) return pt;
+      if (Math.hypot(dx, dy) <= 32) return pt;
+    }
+    return null;
+  }
+
+  function hitTestShape(wx, wy) {
+    const shapes = Array.isArray(state.map?.shapes) ? state.map.shapes : [];
+    for (let i = shapes.length - 1; i >= 0; i -= 1) {
+      const sh = shapes[i];
+      const sx = Number(sh.x) || 0;
+      const sy = Number(sh.y) || 0;
+      const hw = Math.max(20, (Number(sh.w) || 120) / 2);
+      const hh = Math.max(18, (Number(sh.h) || 80) / 2);
+      if (wx >= sx - hw && wx <= sx + hw && wy >= sy - hh && wy <= sy + hh) return sh;
     }
     return null;
   }
@@ -625,12 +821,17 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
     pointerDownScreen = { x: p.x, y: p.y };
     pointerDownToken = null;
     pointerDownPortal = null;
+    pointerDownShape = null;
+    pingFiredThisPress = false;
+    cancelPingTimer();
 
     if (activePointers.size === 2) {
       dragTokenId = null;
       dragLocalPos = null;
       dragPortalId = null;
       dragPortalPos = null;
+      dragShapeId = null;
+      dragShapePos = null;
       panAnchor = null;
       const pts = Array.from(activePointers.values());
       const dx = pts[1].x - pts[0].x;
@@ -654,7 +855,8 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       callbacks.onTokenSelect?.(hit);
       if (canMoveToken(hit)) {
         dragTokenId = hit.id;
-        dragLocalPos = { x: Number(hit.x) || 0, y: Number(hit.y) || 0 };
+        dragTokenOrig = { x: Number(hit.x) || 0, y: Number(hit.y) || 0 };
+        dragLocalPos = { x: dragTokenOrig.x, y: dragTokenOrig.y };
         dragOffset = { x: dragLocalPos.x - wPt.x, y: dragLocalPos.y - wPt.y };
         lastEmitAt = 0;
         canvasEl.style.cursor = 'grabbing';
@@ -668,16 +870,42 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       if (hitPortal) {
         pointerDownPortal = hitPortal;
         callbacks.onTokenSelect?.(null);
-        if (state.role === 'gm') {
+        if (isGmUser()) {
           dragPortalId = hitPortal.id;
-          dragPortalPos = { x: Number(hitPortal.x) || 0, y: Number(hitPortal.y) || 0 };
+          dragPortalOrig = { x: Number(hitPortal.x) || 0, y: Number(hitPortal.y) || 0 };
+          dragPortalPos = { x: dragPortalOrig.x, y: dragPortalOrig.y };
           dragOffset = { x: dragPortalPos.x - wPt.x, y: dragPortalPos.y - wPt.y };
           canvasEl.style.cursor = 'grabbing';
           scheduleRender();
         }
         return;
       }
+      if (e.button !== 1 && isGmUser()) {
+        const hitSh = hitTestShape(wPt.x, wPt.y);
+        if (hitSh) {
+          pointerDownShape = hitSh;
+          callbacks.onTokenSelect?.(null);
+          dragShapeId = hitSh.id;
+          dragShapeOrig = { x: Number(hitSh.x) || 0, y: Number(hitSh.y) || 0 };
+          dragShapePos = { x: dragShapeOrig.x, y: dragShapeOrig.y };
+          dragOffset = { x: dragShapePos.x - wPt.x, y: dragShapePos.y - wPt.y };
+          canvasEl.style.cursor = 'grabbing';
+          scheduleRender();
+          return;
+        }
+      }
       callbacks.onTokenSelect?.(null);
+    }
+
+    // Long-press on empty canvas triggers Ping wave!
+    if (e.button === 0 || e.pointerType === 'touch') {
+      const pingPt = { x: Math.round(wPt.x), y: Math.round(wPt.y) };
+      pingHoldTimer = setTimeout(() => {
+        pingFiredThisPress = true;
+        panAnchor = null;
+        canvasEl.style.cursor = 'default';
+        callbacks.onPing?.(pingPt.x, pingPt.y);
+      }, 420);
     }
 
     panAnchor = { camX, camY, ptrX: p.x, ptrY: p.y };
@@ -690,7 +918,12 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       activePointers.set(e.pointerId, p);
     }
 
+    if (pointerDownScreen && Math.hypot(p.x - pointerDownScreen.x, p.y - pointerDownScreen.y) > 8) {
+      cancelPingTimer();
+    }
+
     if (activePointers.size === 2 && pinchState) {
+      cancelPingTimer();
       const pts = Array.from(activePointers.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
       const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
@@ -712,7 +945,7 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       const now = performance.now();
       if (now - lastEmitAt > 120) {
         lastEmitAt = now;
-        callbacks.onTokenMove?.(dragTokenId, Math.round(nx), Math.round(ny), false);
+        callbacks.onTokenMove?.(dragTokenId, Math.round(nx), Math.round(ny), false, dragTokenOrig);
       }
       return;
     }
@@ -728,6 +961,17 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       return;
     }
 
+    if (dragShapeId && dragShapePos) {
+      const wPt = screenToWorld(p.x, p.y);
+      const bounds = getMapBounds();
+      dragShapePos = {
+        x: clamp(wPt.x + dragOffset.x, 20, bounds.w - 20),
+        y: clamp(wPt.y + dragOffset.y, 20, bounds.h - 20),
+      };
+      scheduleRender();
+      return;
+    }
+
     if (panAnchor) {
       camX = panAnchor.camX - (p.x - panAnchor.ptrX) / zoom;
       camY = panAnchor.camY - (p.y - panAnchor.ptrY) / zoom;
@@ -737,14 +981,18 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       const hit = hitTestToken(wPt.x, wPt.y);
       if (hit) {
         canvasEl.style.cursor = canMoveToken(hit) ? 'grab' : 'pointer';
+      } else if (hitTestPortal(wPt.x, wPt.y)) {
+        canvasEl.style.cursor = isGmUser() ? 'grab' : 'pointer';
+      } else if (isGmUser() && hitTestShape(wPt.x, wPt.y)) {
+        canvasEl.style.cursor = 'grab';
       } else {
-        const hitP = hitTestPortal(wPt.x, wPt.y);
-        canvasEl.style.cursor = hitP ? 'pointer' : 'default';
+        canvasEl.style.cursor = 'default';
       }
     }
   }
 
   function onPointerUp(e) {
+    cancelPingTimer();
     const p = pointerLocal(e);
     const movedDist = pointerDownScreen ? Math.hypot(p.x - pointerDownScreen.x, p.y - pointerDownScreen.y) : 999;
     activePointers.delete(e.pointerId);
@@ -755,17 +1003,19 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       const finalX = clamp(Math.round(snapCoord(dragLocalPos.x)), 20, bounds.w - 20);
       const finalY = clamp(Math.round(snapCoord(dragLocalPos.y)), 20, bounds.h - 20);
       const tid = dragTokenId;
+      const orig = dragTokenOrig;
       dragTokenId = null;
       dragLocalPos = null;
+      dragTokenOrig = null;
       canvasEl.style.cursor = 'default';
       if (movedDist >= 6) {
-        callbacks.onTokenMove?.(tid, finalX, finalY, true);
+        callbacks.onTokenMove?.(tid, finalX, finalY, true, orig);
       } else if (pointerDownToken) {
         const sp = worldToScreen(Number(pointerDownToken.x) || 0, (Number(pointerDownToken.y) || 0) + tokenRadius(pointerDownToken) + 14);
         callbacks.onTokenQuickOpen?.(pointerDownToken, sp);
       }
       scheduleRender();
-    } else if (movedDist < 6 && pointerDownToken) {
+    } else if (movedDist < 6 && pointerDownToken && !pingFiredThisPress) {
       const sp = worldToScreen(Number(pointerDownToken.x) || 0, (Number(pointerDownToken.y) || 0) + tokenRadius(pointerDownToken) + 14);
       callbacks.onTokenQuickOpen?.(pointerDownToken, sp);
     }
@@ -774,22 +1024,40 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       const pid = dragPortalId;
       const fx = Math.round(dragPortalPos.x);
       const fy = Math.round(dragPortalPos.y);
+      const orig = dragPortalOrig;
       dragPortalId = null;
       dragPortalPos = null;
+      dragPortalOrig = null;
       canvasEl.style.cursor = 'default';
       if (movedDist >= 6) {
-        callbacks.onPortalMove?.(pid, fx, fy);
+        callbacks.onPortalMove?.(pid, fx, fy, orig);
       } else if (pointerDownPortal) {
         callbacks.onPortalClick?.(pointerDownPortal);
       }
       scheduleRender();
-    } else if (movedDist < 6 && pointerDownPortal) {
+    } else if (movedDist < 6 && pointerDownPortal && !pingFiredThisPress) {
       callbacks.onPortalClick?.(pointerDownPortal);
+    }
+
+    if (dragShapeId && dragShapePos) {
+      const sid = dragShapeId;
+      const fx = Math.round(dragShapePos.x);
+      const fy = Math.round(dragShapePos.y);
+      const orig = dragShapeOrig;
+      dragShapeId = null;
+      dragShapePos = null;
+      dragShapeOrig = null;
+      canvasEl.style.cursor = 'default';
+      if (movedDist >= 6) {
+        callbacks.onShapeMove?.(sid, fx, fy, orig);
+      }
+      scheduleRender();
     }
 
     pointerDownScreen = null;
     pointerDownToken = null;
     pointerDownPortal = null;
+    pointerDownShape = null;
 
     if (activePointers.size === 0) {
       panAnchor = null;
@@ -798,6 +1066,7 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
   }
 
   function onContextMenu(e) {
+    cancelPingTimer();
     const p = pointerLocal(e);
     const wPt = screenToWorld(p.x, p.y);
     const hitTok = hitTestToken(wPt.x, wPt.y);
@@ -809,9 +1078,15 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       return;
     }
     const hitP = hitTestPortal(wPt.x, wPt.y);
-    if (hitP && state.role === 'gm') {
+    if (hitP && isGmUser()) {
       e.preventDefault();
       callbacks.onPortalEdit?.(hitP);
+      return;
+    }
+    const hitSh = hitTestShape(wPt.x, wPt.y);
+    if (hitSh && isGmUser()) {
+      e.preventDefault();
+      callbacks.onShapeEdit?.(hitSh);
     }
   }
 
@@ -880,8 +1155,21 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       });
       scheduleRender();
     },
+    triggerPing(wx, wy, color = '#f6cf6b', label = '') {
+      if (destroyed) return;
+      pings.push({
+        x: Number(wx) || 0,
+        y: Number(wy) || 0,
+        color,
+        label,
+        startAt: performance.now(),
+        duration: 1850,
+      });
+      scheduleRender();
+    },
     destroy() {
       destroyed = true;
+      cancelPingTimer();
       canvasEl.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);

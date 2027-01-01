@@ -1,13 +1,13 @@
 // Main Application Controller for Web TRPG VTT Platform (Dungeon World + D&D Extensible)
 import { loadRuleset, applyCustomJsonOverride, rebuildRulesetIndexes, formatSigned } from './rulesLoader.js';
 import { parseCommand, rollExpression, formatRollBreakdown } from './diceEngine.js';
-import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt7';
+import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt8';
 import { renderCharacterSheet, createDefaultCharacter } from './sheetManager.js?v=vtt7';
 import { renderMonsterTracker, calculateArmorDamage } from './monsterTracker.js';
 import { buildSessionMarkdown, buildSessionText, downloadTextFile } from './exporter.js';
-import { createFirebaseAdapter } from './realtimeFirebase.js?v=vtt7';
-import { createP2PAdapter } from './realtimeP2P.js?v=vtt7';
-import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound } from './soundFx.js?v=vtt7';
+import { createFirebaseAdapter } from './realtimeFirebase.js?v=vtt8';
+import { createP2PAdapter } from './realtimeP2P.js?v=vtt8';
+import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound, playPingSound } from './soundFx.js?v=vtt8';
 import { enqueueImpactRoll } from './impactOverlay.js?v=vtt7';
 
 const THEME_KEY = 'vtt_theme_v1';
@@ -94,9 +94,16 @@ function getMyNickname() {
   return mem?.nickname || localStorage.getItem(NICK_KEY) || adapter.getAuthUser()?.displayName || (roomState.isGm ? 'GM' : '플레이어');
 }
 
+let gmViewMapId = null;
+let rightTab = 'chat';
+const undoStack = [];
+
 function getActiveMap() {
-  const activeId = roomState.session?.activeMapId;
-  return roomState.maps.find((m) => m.id === activeId) || roomState.maps[0] || {
+  const realActiveId = roomState.session?.activeMapId;
+  const viewId = (roomState.isGm && gmViewMapId && roomState.maps.some((m) => m.id === gmViewMapId))
+    ? gmViewMapId
+    : realActiveId;
+  return roomState.maps.find((m) => m.id === viewId) || roomState.maps[0] || {
     id: 'map_default',
     name: '기본 던전 맵',
     imageUrl: '',
@@ -104,6 +111,8 @@ function getActiveMap() {
     height: 1000,
     gridEnabled: true,
     gridSize: 64,
+    portals: [],
+    shapes: [],
   };
 }
 
@@ -477,15 +486,21 @@ document.getElementById('toggleLeftBtn').addEventListener('click', () => {
   document.getElementById('workspaceGrid').classList.toggle('left-collapsed');
 });
 
+function switchLeftTab(tabKey) {
+  if ((tabKey === 'monsters' || tabKey === 'npcs') && !roomState.isGm) {
+    tabKey = 'sheet';
+  }
+  leftTab = tabKey;
+  document.querySelectorAll('[data-left-tab]').forEach((b) => b.classList.toggle('active', b.dataset.leftTab === leftTab));
+  document.getElementById('leftTabSheet')?.classList.toggle('hidden', leftTab !== 'sheet');
+  document.getElementById('leftTabMonsters')?.classList.toggle('hidden', leftTab !== 'monsters');
+  document.getElementById('leftTabNpcs')?.classList.toggle('hidden', leftTab !== 'npcs');
+  document.getElementById('leftTabRules')?.classList.toggle('hidden', leftTab !== 'rules');
+  renderLeftPane();
+}
+
 document.querySelectorAll('[data-left-tab]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    leftTab = btn.dataset.leftTab;
-    document.querySelectorAll('[data-left-tab]').forEach((b) => b.classList.toggle('active', b === btn));
-    document.getElementById('leftTabSheet').classList.toggle('hidden', leftTab !== 'sheet');
-    document.getElementById('leftTabMonsters').classList.toggle('hidden', leftTab !== 'monsters');
-    document.getElementById('leftTabRules').classList.toggle('hidden', leftTab !== 'rules');
-    renderLeftPane();
-  });
+  btn.addEventListener('click', () => switchLeftTab(btn.dataset.leftTab));
 });
 
 document.querySelectorAll('[data-mob-tab]').forEach((btn) => {
@@ -503,14 +518,16 @@ document.querySelectorAll('[data-mob-tab]').forEach((btn) => {
 function initCanvasIfNeeded() {
   if (vttCanvas) return;
   vttCanvas = createVttCanvas(document.getElementById('vttCanvas'), {
-    onTokenMove(tokenId, x, y, isFinal) {
-      // Optimistically update local array so canvas never snaps back mid-drag
+    onTokenMove(tokenId, x, y, isFinal, orig) {
       const tok = roomState.tokens.find((t) => t.id === tokenId);
       if (tok) {
         tok.x = x;
         tok.y = y;
       }
       if (isFinal) {
+        if (orig && (orig.x !== x || orig.y !== y)) {
+          pushUndo({ kind: 'moveToken', tokenId, x: orig.x, y: orig.y });
+        }
         adapter.moveToken(tokenId, x, y);
       } else if (adapter.mode === 'p2p') {
         adapter.moveToken(tokenId, x, y);
@@ -518,14 +535,24 @@ function initCanvasIfNeeded() {
     },
     onTokenSelect(tok) {
       selectedTokenId = tok ? tok.id : null;
-      if (!tok) closeTokenQuickPopover();
-      if (tok && tok.kind === 'monster' && tok.linkedId) {
+      if (!tok) {
+        closeTokenQuickPopover();
+      } else if (tok.kind === 'monster' && tok.linkedId) {
         targetMonsterId = tok.linkedId;
+      } else if (tok.kind === 'pc') {
+        // Auto-expand left panel and jump straight to that character's sheet on desktop
+        const ws = document.getElementById('workspaceGrid');
+        if (ws && window.innerWidth >= 1024 && ws.classList.contains('left-collapsed')) {
+          ws.classList.remove('left-collapsed');
+        }
+        const linked = getLinkedCharForToken(tok);
+        if (linked) selectedCharId = linked.id;
+        if (leftTab !== 'sheet') switchLeftTab('sheet');
       }
       renderSelectedTokenBar();
       renderChatTargetBadge();
       renderLeftPane();
-      vttCanvas?.setState({ selectedTokenId, targetTokenId: getTargetTokenId() });
+      syncCanvasState();
     },
     onTokenQuickOpen(tok, screenPos) {
       openTokenQuickPopover(tok, screenPos);
@@ -536,22 +563,59 @@ function initCanvasIfNeeded() {
     onPortalEdit(portal) {
       if (roomState.isGm) openPortalModal(portal);
     },
-    async onPortalMove(portalId, x, y) {
+    async onPortalMove(portalId, x, y, orig) {
       if (!roomState.isGm) return;
       const m = getActiveMap();
       if (!m) return;
       const portals = Array.isArray(m.portals) ? structuredClone(m.portals) : [];
       const target = portals.find((pt) => pt.id === portalId);
       if (!target) return;
+      if (orig && (orig.x !== x || orig.y !== y)) {
+        pushUndo({ kind: 'movePortal', mapId: m.id, portalId, x: orig.x, y: orig.y });
+      }
       target.x = x;
       target.y = y;
+      m.portals = portals;
+      syncCanvasState();
       await adapter.upsertMap({ ...m, portals });
+    },
+    onShapeEdit(shape) {
+      if (roomState.isGm) openShapeModal(shape);
+    },
+    async onShapeMove(shapeId, x, y, orig) {
+      if (!roomState.isGm) return;
+      const m = getActiveMap();
+      if (!m) return;
+      const shapes = Array.isArray(m.shapes) ? structuredClone(m.shapes) : [];
+      const target = shapes.find((sh) => sh.id === shapeId);
+      if (!target) return;
+      if (orig && (orig.x !== x || orig.y !== y)) {
+        pushUndo({ kind: 'moveShape', mapId: m.id, shapeId, x: orig.x, y: orig.y });
+      }
+      target.x = x;
+      target.y = y;
+      m.shapes = shapes;
+      syncCanvasState();
+      await adapter.upsertMap({ ...m, shapes });
+    },
+    async onPing(wx, wy) {
+      const col = roomState.isGm ? '#f6cf6b' : '#38bdf8';
+      const nick = getMyNickname();
+      vttCanvas?.triggerPing(wx, wy, col, nick);
+      playPingSound();
+      await adapter.sendMessage?.({
+        type: 'chat',
+        senderName: nick,
+        senderRole: roomState.isGm ? 'gm' : 'player',
+        text: `📍PING|${wx}|${wy}|${col}|${nick}|${getActiveMap()?.id || ''}`,
+        isSecret: false,
+      });
     },
     onPermissionDenied(tok) {
       showToast(`"${tok.name}" 토큰은 GM 또는 소유자만 이동할 수 있습니다.`);
     },
   });
-  vttCanvas.setState({ theme, snapToGrid });
+  vttCanvas.setState({ theme, snapToGrid, isGm: roomState.isGm, role: roomState.isGm ? 'gm' : 'player' });
 }
 
 document.getElementById('zoomInBtn').addEventListener('click', () => vttCanvas?.zoomBy(1.2));
@@ -566,7 +630,10 @@ document.getElementById('snapToggleBtn').addEventListener('click', (e) => {
 
 document.getElementById('mapSelect').addEventListener('change', (e) => {
   if (!roomState.isGm) return;
-  adapter.setActiveMap(e.target.value);
+  gmViewMapId = e.target.value;
+  renderMapToolbar();
+  renderGmReconBar();
+  syncCanvasState();
 });
 
 // Map Modal (GM)
@@ -819,115 +886,158 @@ document.getElementById('chatForm').addEventListener('submit', async (e) => {
 // ============================================================================
 // RENDERING FUNCTIONS
 // ============================================================================
-function renderChatLog() {
-  const el = document.getElementById('chatLog');
-  const msgs = roomState.messages || [];
-  if (msgs.length === 0) {
-    el.innerHTML = `<div class="empty-state"><p>대화를 나누거나 <code>/r 2d6+2</code>로 주사위를 굴려보세요.</p></div>`;
-    return;
+function buildMsgCardHtml(m) {
+  const timeStr = formatMsgTime(m.createdAt);
+  const secBadge = m.isSecret ? `<span class="badge badge-secret">🔒 GM비밀</span>` : '';
+  const roleBadge = m.senderRole === 'gm' && m.type !== 'system' ? `<span class="badge badge-neutral">GM</span>` : '';
+
+  if (m.type === 'system') {
+    return `<div class="chat-msg system"><div class="msg-text">${esc(m.text)}</div></div>`;
   }
 
-  el.innerHTML = msgs.map((m) => {
-    const timeStr = formatMsgTime(m.createdAt);
-    const secBadge = m.isSecret ? `<span class="badge badge-secret">🔒 GM비밀</span>` : '';
-    const roleBadge = m.senderRole === 'gm' && m.type !== 'system' ? `<span class="badge badge-neutral">GM</span>` : '';
+  if (m.type === 'roll' || m.type === 'move') {
+    const p = m.payload || {};
+    const dw = p.dwOutcome;
+    const tierClass = dw ? `outcome-${dw.tier}` : '';
+    const badgeHtml = dw
+      ? `<span class="badge ${dw.tier === 'success' ? 'badge-success' : dw.tier === 'partial' ? 'badge-warning' : 'badge-danger'}">${esc(dw.label)}</span>`
+      : p.d20Tag === 'nat20'
+        ? `<span class="badge badge-success">대성공 (Nat 20)</span>`
+        : p.d20Tag === 'nat1'
+          ? `<span class="badge badge-danger">대실패 (Nat 1)</span>`
+          : '';
 
-    if (m.type === 'system') {
-      return `<div class="chat-msg system"><div class="msg-text">${esc(m.text)}</div></div>`;
-    }
-
-    if (m.type === 'roll' || m.type === 'move') {
-      const p = m.payload || {};
-      const dw = p.dwOutcome;
-      const tierClass = dw ? `outcome-${dw.tier}` : '';
-      const badgeHtml = dw
-        ? `<span class="badge ${dw.tier === 'success' ? 'badge-success' : dw.tier === 'partial' ? 'badge-warning' : 'badge-danger'}">${esc(dw.label)}</span>`
-        : p.d20Tag === 'nat20'
-          ? `<span class="badge badge-success">대성공 (Nat 20)</span>`
-          : p.d20Tag === 'nat1'
-            ? `<span class="badge badge-danger">대실패 (Nat 1)</span>`
-            : '';
-
-      const title = p.moveName ? `${p.moveName} (${p.statKey || ''})` : (p.label || p.expression || '주사위');
-      const showXpBtn = dw?.tier === 'miss' && m.senderUid === currentUid();
-
-      return `
-        <div class="chat-msg ${tierClass} ${m.isSecret ? 'secret' : ''}">
-          <div class="msg-meta">
-            <span class="msg-sender">${esc(m.senderName)} ${roleBadge} ${secBadge}</span>
-            <span class="msg-time">${esc(timeStr)}</span>
-          </div>
-          <div class="roll-card-head">
-            <span class="roll-title">${esc(title)}</span>
-            ${badgeHtml}
-          </div>
-          <div class="roll-total-row">
-            <span class="roll-breakdown">${esc(p.breakdown || m.text)}</span>
-            <span class="roll-total">${esc(p.total ?? '')}</span>
-          </div>
-          ${p.outcomeText ? `<div class="roll-outcome-text">${esc(p.outcomeText)}</div>` : ''}
-          ${showXpBtn ? `
-            <div class="roll-xp-bar">
-              <span>실패! GM 액션 발동 · 경험치 +1</span>
-              <button type="button" class="btn btn-sm" data-grant-xp="1">내 시트 XP +1</button>
-            </div>
-          ` : ''}
-        </div>
-      `;
-    }
-
-    if (m.type === 'damage') {
-      const targetMon = roomState.isGm && m.senderRole === 'player' && m.payload?.calc && m.payload?.targetId
-        ? roomState.monsters.find((mon) => mon.id === m.payload.targetId)
-        : null;
-      const alreadyApplied = appliedDamageMsgIds.has(m.id);
-      const gmApplyHtml = targetMon ? `
-        <div class="roll-xp-bar">
-          <span>${esc(targetMon.name)} 현재 HP ${esc(targetMon.hp)}/${esc(targetMon.maxHp)}</span>
-          <button type="button" class="btn btn-sm btn-danger" data-gm-apply-dmg="${esc(m.id)}" ${alreadyApplied ? 'disabled' : ''}>
-            ${alreadyApplied ? '적용 완료' : 'GM: 피해 적용'}
-          </button>
-        </div>
-      ` : '';
-      return `
-        <div class="chat-msg damage ${m.isSecret ? 'secret' : ''}">
-          <div class="msg-meta">
-            <span class="msg-sender">${esc(m.senderName)} ${secBadge}</span>
-            <span class="msg-time">${esc(timeStr)}</span>
-          </div>
-          <div class="msg-text">${esc(m.text)}</div>
-          ${gmApplyHtml}
-        </div>
-      `;
-    }
+    const title = p.moveName ? `${p.moveName} (${p.statKey || ''})` : (p.label || p.expression || '주사위');
+    const showXpBtn = dw?.tier === 'miss' && m.senderUid === currentUid();
 
     return `
-      <div class="chat-msg ${m.isSecret ? 'secret' : ''}">
+      <div class="chat-msg ${tierClass} ${m.isSecret ? 'secret' : ''}">
         <div class="msg-meta">
           <span class="msg-sender">${esc(m.senderName)} ${roleBadge} ${secBadge}</span>
           <span class="msg-time">${esc(timeStr)}</span>
         </div>
-        <div class="msg-text">${esc(m.text)}</div>
+        <div class="roll-card-head">
+          <span class="roll-title">${esc(title)}</span>
+          ${badgeHtml}
+        </div>
+        <div class="roll-total-row">
+          <span class="roll-breakdown">${esc(p.breakdown || m.text)}</span>
+          <span class="roll-total">${esc(p.total ?? '')}</span>
+        </div>
+        ${p.outcomeText ? `<div class="roll-outcome-text">${esc(p.outcomeText)}</div>` : ''}
+        ${showXpBtn ? `
+          <div class="roll-xp-bar">
+            <span>실패! GM 액션 발동 · 경험치 +1</span>
+            <button type="button" class="btn btn-sm" data-grant-xp="1">내 시트 XP +1</button>
+          </div>
+        ` : ''}
       </div>
     `;
-  }).join('');
+  }
 
-  el.querySelectorAll('[data-grant-xp]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const uid = currentUid();
-      const myChar = roomState.characters.find((c) => c.ownerUid === uid);
-      if (!myChar) return showToast('먼저 내 캐릭터 시트를 만들어주세요.');
-      adapter.upsertCharacter({ ...myChar, xp: (Number(myChar.xp) || 0) + 1 }, false);
-      showToast(`${myChar.name} XP +1 기록 완료!`);
+  if (m.type === 'damage') {
+    const targetMon = roomState.isGm && m.senderRole === 'player' && m.payload?.calc && m.payload?.targetId
+      ? roomState.monsters.find((mon) => mon.id === m.payload.targetId)
+      : null;
+    const alreadyApplied = appliedDamageMsgIds.has(m.id);
+    const gmApplyHtml = targetMon ? `
+      <div class="roll-xp-bar">
+        <span>${esc(targetMon.name)} 현재 HP ${esc(targetMon.hp)}/${esc(targetMon.maxHp)}</span>
+        <button type="button" class="btn btn-sm btn-danger" data-gm-apply-dmg="${esc(m.id)}" ${alreadyApplied ? 'disabled' : ''}>
+          ${alreadyApplied ? '적용 완료' : 'GM: 피해 적용'}
+        </button>
+      </div>
+    ` : '';
+    return `
+      <div class="chat-msg damage ${m.isSecret ? 'secret' : ''}">
+        <div class="msg-meta">
+          <span class="msg-sender">${esc(m.senderName)} ${secBadge}</span>
+          <span class="msg-time">${esc(timeStr)}</span>
+        </div>
+        <div class="msg-text">${esc(m.text)}</div>
+        ${gmApplyHtml}
+      </div>
+    `;
+  }
+
+  return `
+    <div class="chat-msg ${m.isSecret ? 'secret' : ''}">
+      <div class="msg-meta">
+        <span class="msg-sender">${esc(m.senderName)} ${roleBadge} ${secBadge}</span>
+        <span class="msg-time">${esc(timeStr)}</span>
+      </div>
+      <div class="msg-text">${esc(m.text)}</div>
+    </div>
+  `;
+}
+
+function showEphemeralRollInChat(m) {
+  const host = document.getElementById('chatEphemeralRolls');
+  if (!host || rightTab !== 'chat') return;
+  const wrap = document.createElement('div');
+  wrap.className = 'ephemeral-roll-card';
+  wrap.title = '클릭하면 판정 기록 탭으로 이동합니다';
+  const p = m.payload || {};
+  const title = p.moveName ? `${p.moveName}` : (p.label || p.expression || (m.type === 'damage' ? '피해' : '판정'));
+  const badge = p.dwOutcome ? esc(p.dwOutcome.label) : (p.total !== undefined ? `${esc(p.total)}` : '');
+  wrap.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:12px;">
+      <span><strong>${esc(m.senderName)}</strong> · ${esc(title)}</span>
+      <span class="badge badge-gold">${badge}</span>
+    </div>
+    <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">${esc((p.breakdown || m.text || '').slice(0, 70))}</div>
+    <div class="ephemeral-roll-bar"></div>
+  `;
+  wrap.addEventListener('click', () => switchRightTab('rolls'));
+  host.appendChild(wrap);
+  while (host.children.length > 3) host.firstElementChild?.remove();
+  setTimeout(() => {
+    wrap.classList.add('fading');
+    setTimeout(() => wrap.remove(), 460);
+  }, 6000);
+}
+
+function renderChatLog() {
+  const chatEl = document.getElementById('chatLog');
+  const rollEl = document.getElementById('rollLog');
+  const countBadge = document.getElementById('rollCountBadge');
+  const visibleMsgs = (roomState.messages || []).filter((m) => !String(m.text || '').startsWith('📍PING|'));
+  const chatMsgs = visibleMsgs.filter((m) => m.type !== 'roll' && m.type !== 'move' && m.type !== 'damage');
+  const rollMsgs = visibleMsgs.filter((m) => m.type === 'roll' || m.type === 'move' || m.type === 'damage');
+
+  if (countBadge) countBadge.textContent = String(rollMsgs.length);
+
+  if (chatEl) {
+    chatEl.innerHTML = chatMsgs.length === 0
+      ? `<div class="empty-state"><p>대화를 나누거나 <code>/r 2d6+2</code>로 주사위를 굴려보세요.</p></div>`
+      : chatMsgs.map(buildMsgCardHtml).join('');
+    chatEl.scrollTop = chatEl.scrollHeight;
+  }
+
+  if (rollEl) {
+    rollEl.innerHTML = rollMsgs.length === 0
+      ? `<div class="empty-state"><p>아직 판정 기록이 없습니다. 주사위를 굴리면 이곳에 영구 보존됩니다.</p></div>`
+      : rollMsgs.map(buildMsgCardHtml).join('');
+    rollEl.scrollTop = rollEl.scrollHeight;
+  }
+
+  [chatEl, rollEl].filter(Boolean).forEach((el) => {
+    el.querySelectorAll('[data-grant-xp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const uid = currentUid();
+        const myChar = roomState.characters.find((c) => c.ownerUid === uid);
+        if (!myChar) return showToast('먼저 내 캐릭터 시트를 만들어주세요.');
+        adapter.upsertCharacter({ ...myChar, xp: (Number(myChar.xp) || 0) + 1 }, false);
+        showToast(`${myChar.name} XP +1 기록 완료!`);
+      });
     });
-  });
 
-  el.querySelectorAll('[data-gm-apply-dmg]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const msgId = btn.dataset.gmApplyDmg;
-      if (appliedDamageMsgIds.has(msgId)) return;
-      const msg = roomState.messages.find((x) => x.id === msgId);
-      const calc = msg?.payload?.calc;
+    el.querySelectorAll('[data-gm-apply-dmg]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const msgId = btn.dataset.gmApplyDmg;
+        if (appliedDamageMsgIds.has(msgId)) return;
+        const msg = roomState.messages.find((x) => x.id === msgId);
+        const calc = msg?.payload?.calc;
       const mon = msg?.payload?.targetId ? roomState.monsters.find((x) => x.id === msg.payload.targetId) : null;
       if (!msg || !calc || !mon) return showToast('대상 몬스터를 찾을 수 없습니다.');
       const liveCalc = calculateArmorDamage(mon, calc.rawDamage, calc.piercing, calc.ignoreArmor);
@@ -948,10 +1058,9 @@ function renderChatLog() {
         btn.textContent = 'GM: 피해 적용';
         showToast(`피해 적용 실패: ${err.message}`);
       }
+      });
     });
   });
-
-  el.scrollTop = el.scrollHeight;
 }
 
 function renderRulesReference(containerEl) {
@@ -1215,6 +1324,8 @@ function renderLeftPane() {
         adapter.deleteMonster(mon.id);
       },
     });
+  } else if (leftTab === 'npcs' && roomState.isGm) {
+    renderNpcTab(document.getElementById('leftTabNpcs'));
   } else {
     renderRulesReference(document.getElementById('leftTabRules'));
   }
@@ -1333,7 +1444,25 @@ function processIncomingMessageEffects(messages = []) {
   for (const m of messages) {
     if (!m.id || seenMessageIds.has(m.id)) continue;
     seenMessageIds.add(m.id);
+
+    // Handle real-time Map Ping transport message
+    const txt = String(m.text || '');
+    if (txt.startsWith('📍PING|')) {
+      const parts = txt.split('|');
+      const px = Number(parts[1]) || 0;
+      const py = Number(parts[2]) || 0;
+      const col = parts[3] || '#f6cf6b';
+      const sender = parts[4] || m.senderName || '';
+      const pingMapId = parts[5] || '';
+      if (m.senderUid !== currentUid() && (!pingMapId || pingMapId === getActiveMap()?.id)) {
+        vttCanvas?.triggerPing(px, py, col, sender);
+        playPingSound();
+      }
+      continue;
+    }
+
     if (m.type === 'roll' || m.type === 'move') {
+      showEphemeralRollInChat(m);
       if (impactOn) {
         enqueueImpactRoll(m, resolveRollActor(m), {
           onComplete({ tokenId, isCrit, isCombat, isMonster }) {
@@ -1351,9 +1480,43 @@ function processIncomingMessageEffects(messages = []) {
         playMessageRollSound(m);
       }
     } else if (m.type === 'damage') {
+      showEphemeralRollInChat(m);
       playMessageRollSound(m);
     }
   }
+}
+
+function syncCanvasState() {
+  vttCanvas?.setState({
+    map: getActiveMap(),
+    tokens: roomState.tokens,
+    currentUid: currentUid(),
+    isGm: roomState.isGm,
+    role: roomState.isGm ? 'gm' : 'player',
+    selectedTokenId,
+    targetTokenId: getTargetTokenId(),
+    snapToGrid,
+    theme,
+  });
+}
+
+function renderGmReconBar() {
+  const bar = document.getElementById('gmReconBar');
+  const txt = document.getElementById('gmReconText');
+  if (!bar || !txt) return;
+  if (!roomState.isGm) {
+    bar.classList.add('hidden');
+    return;
+  }
+  const activeId = roomState.session?.activeMapId;
+  const viewMap = getActiveMap();
+  if (!gmViewMapId || gmViewMapId === activeId || viewMap?.id === activeId) {
+    bar.classList.add('hidden');
+    return;
+  }
+  const realMap = roomState.maps.find((m) => m.id === activeId);
+  txt.textContent = `👁 정찰 중: ${viewMap?.name || ''} (플레이어 위치: ${realMap?.name || '기본 맵'})`;
+  bar.classList.remove('hidden');
 }
 
 function onRoomUpdate(nextState) {
@@ -1362,23 +1525,24 @@ function onRoomUpdate(nextState) {
     showLobbyView();
     return;
   }
+  if (!roomState.isGm && (leftTab === 'monsters' || leftTab === 'npcs')) {
+    leftTab = 'sheet';
+  }
+  if (roomState.isGm && !gmViewMapId && roomState.session.activeMapId) {
+    gmViewMapId = roomState.session.activeMapId;
+  }
   processIncomingMessageEffects(roomState.messages);
   renderSessionInfo();
   renderMapToolbar();
+  renderGmReconBar();
   renderChatTargetBadge();
   renderSelectedTokenBar();
   renderChatLog();
   renderLeftPane();
-  vttCanvas?.setState({
-    map: getActiveMap(),
-    tokens: roomState.tokens,
-    currentUid: currentUid(),
-    isGm: roomState.isGm,
-    selectedTokenId,
-    targetTokenId: getTargetTokenId(),
-    snapToGrid,
-    theme,
-  });
+  syncCanvasState();
+  if (!document.getElementById('battleOverlay')?.classList.contains('hidden')) {
+    renderBattleArena();
+  }
 }
 
 // ============================================================================
@@ -1626,8 +1790,9 @@ function openTokenQuickPopover(tok, screenPos) {
     pop.querySelector('#miniTokDel')?.addEventListener('click', async (e) => {
       e.stopPropagation();
       closeTokenQuickPopover();
+      pushUndo({ kind: 'deleteToken', token: structuredClone(freshTok) });
       await adapter.deleteToken(freshTok.id);
-      showToast(`"${freshTok.name}" 토큰을 삭제했습니다.`);
+      showToast(`"${freshTok.name}" 토큰을 삭제했습니다. (Ctrl+Z로 복원)`);
     });
 
     const applyHp = async (nextVal) => {
@@ -1878,6 +2043,10 @@ function renderMapNavBar() {
 }
 
 async function navigateToMapId(targetMapId, pushHistory = true) {
+  if (!roomState.isGm) {
+    showToast('플레이어는 GM이 이동시킬 때만 다른 맵으로 넘어갈 수 있습니다.');
+    return;
+  }
   const curMap = getActiveMap();
   if (!targetMapId || !roomState.maps.some((m) => m.id === targetMapId)) {
     showToast('연결된 대상 맵을 찾을 수 없습니다.');
@@ -1888,14 +2057,12 @@ async function navigateToMapId(targetMapId, pushHistory = true) {
   }
   closeSceneOverlay();
   closeTokenQuickPopover();
-  if (roomState.isGm) {
-    await adapter.setActiveMap(targetMapId);
-  } else {
-    roomState.session.activeMapId = targetMapId;
-    renderMapToolbar();
-    syncCanvasState();
-  }
+  // Recon mode: ONLY update GM's local viewing map! Players stay on session.activeMapId until summoned.
+  gmViewMapId = targetMapId;
+  renderMapToolbar();
+  renderGmReconBar();
   renderMapNavBar();
+  syncCanvasState();
 }
 
 document.getElementById('mapBackBtn')?.addEventListener('click', async () => {
@@ -1906,6 +2073,10 @@ document.getElementById('mapBackBtn')?.addEventListener('click', async () => {
 
 function handlePortalClick(portal) {
   if (!portal) return;
+  if (portal.kind === 'battle') {
+    openBattleOverlay(portal.name || '전투');
+    return;
+  }
   if (portal.kind === 'scene') {
     openSceneOverlay(portal);
     return;
@@ -2234,15 +2405,36 @@ document.getElementById('portalDeleteBtn')?.addEventListener('click', async () =
 });
 
 // ============================================================================
-// OBSIDIAN-CANVAS STYLE MAP HIERARCHY MINDMAP
+// OBSIDIAN-CANVAS STYLE MAP & SCENE HIERARCHY MINDMAP (ZOOM + UNIQUE SCENES)
 // ============================================================================
 let mapTreeLinkMode = false;
 let mapTreeLinkSourceId = null;
+let mapTreeZoom = 1;
+
+function getSessionScenes() {
+  return Array.isArray(roomState.session?.scenes) ? roomState.session.scenes : [];
+}
+
+function setMapTreeZoom(nextZoom) {
+  mapTreeZoom = Math.max(0.45, Math.min(1.6, Math.round(nextZoom * 20) / 20));
+  const stage = document.getElementById('mapTreeStage');
+  const lbl = document.getElementById('mapTreeZoomLabel');
+  if (stage) stage.style.transform = `scale(${mapTreeZoom})`;
+  if (lbl) lbl.textContent = `${Math.round(mapTreeZoom * 100)}%`;
+}
+
+document.getElementById('mapTreeZoomOutBtn')?.addEventListener('click', () => setMapTreeZoom(mapTreeZoom - 0.15));
+document.getElementById('mapTreeZoomInBtn')?.addEventListener('click', () => setMapTreeZoom(mapTreeZoom + 0.15));
 
 function openMapTreeModal() {
+  if (!roomState.isGm) {
+    showToast('맵 트리는 GM 전용입니다.');
+    return;
+  }
   mapTreeLinkMode = false;
   mapTreeLinkSourceId = null;
   document.getElementById('mapTreeLinkModeBtn')?.classList.remove('btn-impact-on');
+  setMapTreeZoom(mapTreeZoom);
   renderMapTree();
   document.getElementById('mapTreeModal')?.classList.remove('hidden');
 }
@@ -2256,8 +2448,8 @@ document.getElementById('mapTreeLinkModeBtn')?.addEventListener('click', (e) => 
   mapTreeLinkSourceId = null;
   e.currentTarget.classList.toggle('btn-impact-on', mapTreeLinkMode);
   document.getElementById('mapTreeHint').textContent = mapTreeLinkMode
-    ? '연결 모드: 출발 맵(상위) 카드를 먼저 클릭한 뒤 도착 맵(하위) 카드를 클릭하세요.'
-    : '화살표 출발지 = 상위 맵 · 도착지 = 하위 맵 · 카드를 드래그해 정리하세요';
+    ? '연결 모드: 출발 노드(상위)를 먼저 클릭한 뒤 도착 노드(하위)를 클릭하세요.'
+    : '출발=상위 · 도착=하위 · 카드를 드래그해 정리하세요';
   renderMapTree();
 });
 
@@ -2275,23 +2467,49 @@ document.getElementById('mapTreeNewMapBtn')?.addEventListener('click', async () 
     gridEnabled: true,
     gridSize: 64,
     portals: [],
-    graphX: 120 + (idx % 4) * 260,
-    graphY: 100 + Math.floor(idx / 4) * 190,
+    shapes: [],
+    graphX: 100 + (idx % 4) * 240,
+    graphY: 90 + Math.floor(idx / 4) * 190,
   });
-  setTimeout(renderMapTree, 120);
+  setTimeout(renderMapTree, 140);
   showToast(`"${name.trim()}" 맵을 트리에 추가했습니다.`);
+});
+
+document.getElementById('mapTreeNewSceneBtn')?.addEventListener('click', async () => {
+  if (!roomState.isGm) return;
+  const name = prompt('새 상황 씬 이름을 입력하세요 (예: 북쪽 대장간, 왕도 잡화점):', `상황 씬 ${getSessionScenes().length + 1}`);
+  if (!name || !name.trim()) return;
+  const scenes = structuredClone(getSessionScenes());
+  const idx = roomState.maps.length + scenes.length;
+  const newScene = {
+    id: `scene_${Date.now()}`,
+    name: name.trim(),
+    icon: '🛒',
+    kind: 'scene',
+    sceneImageUrl: '',
+    sceneDesc: '',
+    sceneItems: SCENE_TEMPLATES.general.items,
+    graphX: 120 + (idx % 4) * 240,
+    graphY: 260 + Math.floor(idx / 4) * 170,
+  };
+  scenes.push(newScene);
+  roomState.session.scenes = scenes;
+  await adapter.setScenes?.(scenes);
+  renderMapTree();
+  showToast(`"${newScene.name}" 상황 씬을 추가했습니다. 카드를 클릭해 품목/설명을 편집하세요.`);
 });
 
 document.getElementById('mapTreeAutoLayoutBtn')?.addEventListener('click', async () => {
   if (!roomState.isGm) return;
   const maps = roomState.maps;
+  const scenes = structuredClone(getSessionScenes());
+  const allNodes = [...maps.map((m) => ({ type: 'map', ref: m })), ...scenes.map((s) => ({ type: 'scene', ref: s }))];
   const links = getMapLinks();
   const hasParent = new Set(links.map((l) => l.to));
   const depth = new Map();
 
-  // BFS depth from root maps
-  const queue = maps.filter((m) => !hasParent.has(m.id)).map((m) => ({ id: m.id, d: 0 }));
-  if (queue.length === 0 && maps.length > 0) queue.push({ id: maps[0].id, d: 0 });
+  const queue = allNodes.filter((n) => !hasParent.has(n.ref.id)).map((n) => ({ id: n.ref.id, d: 0 }));
+  if (queue.length === 0 && allNodes.length > 0) queue.push({ id: allNodes[0].ref.id, d: 0 });
   while (queue.length > 0) {
     const { id, d } = queue.shift();
     if (depth.has(id) && depth.get(id) <= d) continue;
@@ -2299,24 +2517,33 @@ document.getElementById('mapTreeAutoLayoutBtn')?.addEventListener('click', async
     links.filter((l) => l.from === id).forEach((l) => queue.push({ id: l.to, d: d + 1 }));
   }
   const levels = new Map();
-  maps.forEach((m) => {
-    const d = depth.get(m.id) ?? 0;
+  allNodes.forEach((n) => {
+    const d = depth.get(n.ref.id) ?? 0;
     if (!levels.has(d)) levels.set(d, []);
-    levels.get(d).push(m);
+    levels.get(d).push(n);
   });
 
+  let sceneDirty = false;
   for (const [d, row] of levels.entries()) {
     for (let i = 0; i < row.length; i += 1) {
-      const m = row[i];
-      const gx = 100 + i * 250;
-      const gy = 80 + d * 210;
-      m.graphX = gx;
-      m.graphY = gy;
-      await adapter.upsertMap({ ...m, graphX: gx, graphY: gy });
+      const gx = 90 + i * 240;
+      const gy = 80 + d * 200;
+      const item = row[i];
+      item.ref.graphX = gx;
+      item.ref.graphY = gy;
+      if (item.type === 'map') {
+        await adapter.upsertMap({ ...item.ref, graphX: gx, graphY: gy });
+      } else {
+        sceneDirty = true;
+      }
     }
   }
+  if (sceneDirty) {
+    roomState.session.scenes = scenes;
+    await adapter.setScenes?.(scenes);
+  }
   renderMapTree();
-  showToast('계층 구조에 따라 자동 정렬했습니다.');
+  showToast('맵과 상황 씬 계층을 자동 정렬했습니다.');
 });
 
 function renderMapTree() {
@@ -2325,17 +2552,31 @@ function renderMapTree() {
   if (!nodesEl || !svgEl) return;
 
   const maps = roomState.maps;
+  const scenes = getSessionScenes();
   const links = getMapLinks();
   const curId = getActiveMap()?.id;
   const NODE_W = 204;
-  const NODE_H = 148;
 
-  const posMap = new Map();
-  maps.forEach((m, idx) => {
-    const gx = Number.isFinite(Number(m.graphX)) ? Number(m.graphX) : (80 + (idx % 4) * 250);
-    const gy = Number.isFinite(Number(m.graphY)) ? Number(m.graphY) : (80 + Math.floor(idx / 4) * 200);
-    posMap.set(m.id, { x: gx, y: gy });
-  });
+  const allNodes = [
+    ...maps.map((m, idx) => ({
+      type: 'map',
+      id: m.id,
+      ref: m,
+      h: 148,
+      x: Number.isFinite(Number(m.graphX)) ? Number(m.graphX) : (80 + (idx % 4) * 240),
+      y: Number.isFinite(Number(m.graphY)) ? Number(m.graphY) : (80 + Math.floor(idx / 4) * 200),
+    })),
+    ...scenes.map((s, idx) => ({
+      type: 'scene',
+      id: s.id,
+      ref: s,
+      h: 132,
+      x: Number.isFinite(Number(s.graphX)) ? Number(s.graphX) : (80 + ((maps.length + idx) % 4) * 240),
+      y: Number.isFinite(Number(s.graphY)) ? Number(s.graphY) : (160 + Math.floor((maps.length + idx) / 4) * 190),
+    })),
+  ];
+
+  const posMap = new Map(allNodes.map((n) => [n.id, { x: n.x, y: n.y, h: n.h }]));
 
   const drawEdges = () => {
     const defs = `
@@ -2350,14 +2591,14 @@ function renderMapTree() {
       const b = posMap.get(l.to);
       if (!a || !b) return '';
       const x1 = a.x + NODE_W / 2;
-      const y1 = a.y + NODE_H;
+      const y1 = a.y + a.h;
       const x2 = b.x + NODE_W / 2;
       const y2 = b.y;
-      const cy = Math.max(40, Math.abs(y2 - y1) * 0.48);
+      const cy = Math.max(36, Math.abs(y2 - y1) * 0.48);
       const d = `M ${x1} ${y1} C ${x1} ${y1 + cy}, ${x2} ${y2 - cy}, ${x2} ${y2}`;
       return `
         <g data-edge-idx="${idx}">
-          <path class="edge-hit" d="${d}" stroke="transparent" stroke-width="14" fill="none" />
+          <path class="edge-hit" d="${d}" stroke="transparent" stroke-width="16" fill="none" />
           <path class="edge-line" d="${d}" stroke="#d4a039" stroke-width="2.6" fill="none" marker-end="url(#mapArrowHead)" />
         </g>
       `;
@@ -2378,26 +2619,29 @@ function renderMapTree() {
     }
   };
 
-  nodesEl.innerHTML = maps.map((m) => {
-    const pos = posMap.get(m.id);
-    const pCount = Array.isArray(m.portals) ? m.portals.length : 0;
-    const isCur = m.id === curId;
-    const isSrc = mapTreeLinkSourceId === m.id;
-    const thumbStyle = m.imageUrl ? `background-image:url('${esc(m.imageUrl)}');` : '';
+  nodesEl.innerHTML = allNodes.map((n) => {
+    const isScene = n.type === 'scene';
+    const isCur = !isScene && n.id === curId;
+    const isSrc = mapTreeLinkSourceId === n.id;
+    const imgUrl = isScene ? n.ref.sceneImageUrl : n.ref.imageUrl;
+    const thumbStyle = imgUrl ? `background-image:url('${esc(imgUrl)}');` : '';
+    const pCount = !isScene && Array.isArray(n.ref.portals) ? n.ref.portals.length : 0;
+    const itemLines = isScene ? String(n.ref.sceneItems || '').split('\n').filter((l) => l.trim()).length : 0;
     return `
-      <div class="maptree-node ${isCur ? 'is-current' : ''} ${isSrc ? 'is-link-source' : ''}" data-node-id="${esc(m.id)}" style="left:${pos.x}px; top:${pos.y}px;">
+      <div class="maptree-node ${isScene ? 'is-scene' : ''} ${isCur ? 'is-current' : ''} ${isSrc ? 'is-link-source' : ''}" data-node-id="${esc(n.id)}" data-node-type="${n.type}" style="left:${n.x}px; top:${n.y}px;">
         <div class="maptree-node-thumb" style="${thumbStyle}">
-          ${isCur ? '<span class="badge badge-gold">현재 위치</span>' : ''}
+          ${isScene ? `<span class="badge badge-warning">${esc(n.ref.icon || '🛒')} 상황 씬</span>` : (isCur ? '<span class="badge badge-gold">현재 위치</span>' : '')}
         </div>
         <div class="maptree-node-body">
-          <div class="maptree-node-title">${esc(m.name)}</div>
+          <div class="maptree-node-title">${esc(n.ref.name)}</div>
           <div class="maptree-node-meta">
-            <span>핀 ${pCount}개</span>
-            <span>${m.width || 1600}×${m.height || 1000}</span>
+            <span>${isScene ? `품목 ${itemLines}개` : `핀 ${pCount}개`}</span>
+            <span>${isScene ? '독립 씬' : `${n.ref.width || 1600}×${n.ref.height || 1000}`}</span>
           </div>
           <div class="maptree-node-actions">
-            <button type="button" class="btn btn-primary" data-jump-map="${esc(m.id)}">이동</button>
-            ${roomState.isGm ? `<button type="button" class="btn" data-link-map="${esc(m.id)}">${isSrc ? '취소' : '↗ 연결'}</button>` : ''}
+            <button type="button" class="btn btn-primary" data-jump-node="${esc(n.id)}">${isScene ? '열기' : '이동'}</button>
+            ${roomState.isGm ? `<button type="button" class="btn" data-link-node="${esc(n.id)}">${isSrc ? '취소' : '↗ 연결'}</button>` : ''}
+            ${isScene && roomState.isGm ? `<button type="button" class="btn" data-edit-scene="${esc(n.id)}" title="편집">✎</button>` : ''}
           </div>
         </div>
       </div>
@@ -2406,44 +2650,71 @@ function renderMapTree() {
 
   drawEdges();
 
-  // Dragging node cards & link interactions
-  nodesEl.querySelectorAll('.maptree-node').forEach((card) => {
-    const mid = card.dataset.nodeId;
-    const m = maps.find((x) => x.id === mid);
-    if (!m) return;
+  const tryLink = async (toId) => {
+    if (!mapTreeLinkSourceId || mapTreeLinkSourceId === toId) return;
+    const exists = links.some((l) => l.from === mapTreeLinkSourceId && l.to === toId);
+    if (!exists) {
+      const next = [...links, { from: mapTreeLinkSourceId, to: toId }];
+      roomState.session.mapLinks = next;
+      await adapter.setMapLinks?.(next);
+      showToast('상위 → 하위 화살표를 연결했습니다!');
+    }
+    mapTreeLinkSourceId = null;
+    mapTreeLinkMode = false;
+    document.getElementById('mapTreeLinkModeBtn')?.classList.remove('btn-impact-on');
+    renderMapTree();
+  };
 
-    card.querySelector('[data-jump-map]')?.addEventListener('click', async (e) => {
+  nodesEl.querySelectorAll('.maptree-node').forEach((card) => {
+    const nid = card.dataset.nodeId;
+    const ntype = card.dataset.nodeType;
+    const nodeObj = allNodes.find((x) => x.id === nid);
+    if (!nodeObj) return;
+
+    card.querySelector('[data-jump-node]')?.addEventListener('click', async (e) => {
       e.stopPropagation();
       document.getElementById('mapTreeModal')?.classList.add('hidden');
-      await navigateToMapId(mid, true);
+      if (ntype === 'scene') {
+        openSceneOverlay(nodeObj.ref);
+      } else {
+        await navigateToMapId(nid, true);
+      }
     });
 
-    card.querySelector('[data-link-map]')?.addEventListener('click', async (e) => {
+    card.querySelector('[data-edit-scene]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const s = nodeObj.ref;
+      const nextName = prompt('상황 씬 이름:', s.name);
+      if (nextName === null) return;
+      const nextItems = prompt('상점 품목 (줄바꿈 대신 ;; 로 구분 가능, 형식: 이름 | 분류 | 가격 | 무게 | 효과):', String(s.sceneItems || '').replace(/\n/g, ' ;; '));
+      const scenes = structuredClone(getSessionScenes());
+      const target = scenes.find((x) => x.id === nid);
+      if (target) {
+        if (nextName.trim()) target.name = nextName.trim();
+        if (nextItems !== null) target.sceneItems = nextItems.replace(/\s*;;\s*/g, '\n');
+        roomState.session.scenes = scenes;
+        adapter.setScenes?.(scenes);
+        renderMapTree();
+        showToast(`"${target.name}" 씬 정보를 업데이트했습니다.`);
+      }
+    });
+
+    card.querySelector('[data-link-node]')?.addEventListener('click', async (e) => {
       e.stopPropagation();
       if (!roomState.isGm) return;
       if (!mapTreeLinkSourceId) {
         mapTreeLinkMode = true;
-        mapTreeLinkSourceId = mid;
+        mapTreeLinkSourceId = nid;
         document.getElementById('mapTreeLinkModeBtn')?.classList.add('btn-impact-on');
-        document.getElementById('mapTreeHint').textContent = `"${m.name}"에서 이어질 하위 맵의 [↗ 연결] 또는 카드를 클릭하세요.`;
+        document.getElementById('mapTreeHint').textContent = `"${nodeObj.ref.name}"에서 이어질 도착 노드를 클릭하세요.`;
         renderMapTree();
-      } else if (mapTreeLinkSourceId === mid) {
+      } else if (mapTreeLinkSourceId === nid) {
         mapTreeLinkSourceId = null;
         mapTreeLinkMode = false;
         document.getElementById('mapTreeLinkModeBtn')?.classList.remove('btn-impact-on');
         renderMapTree();
       } else {
-        const exists = links.some((l) => l.from === mapTreeLinkSourceId && l.to === mid);
-        if (!exists) {
-          const next = [...links, { from: mapTreeLinkSourceId, to: mid }];
-          roomState.session.mapLinks = next;
-          await adapter.setMapLinks?.(next);
-          showToast('상위 → 하위 화살표를 연결했습니다!');
-        }
-        mapTreeLinkSourceId = null;
-        mapTreeLinkMode = false;
-        document.getElementById('mapTreeLinkModeBtn')?.classList.remove('btn-impact-on');
-        renderMapTree();
+        await tryLink(nid);
       }
     });
 
@@ -2451,20 +2722,10 @@ function renderMapTree() {
       if (e.target.closest('button')) return;
       if (mapTreeLinkMode && roomState.isGm) {
         if (!mapTreeLinkSourceId) {
-          mapTreeLinkSourceId = mid;
+          mapTreeLinkSourceId = nid;
           renderMapTree();
-        } else if (mapTreeLinkSourceId !== mid) {
-          const exists = links.some((l) => l.from === mapTreeLinkSourceId && l.to === mid);
-          if (!exists) {
-            const next = [...links, { from: mapTreeLinkSourceId, to: mid }];
-            roomState.session.mapLinks = next;
-            adapter.setMapLinks?.(next);
-            showToast('상위 → 하위 화살표를 연결했습니다!');
-          }
-          mapTreeLinkSourceId = null;
-          mapTreeLinkMode = false;
-          document.getElementById('mapTreeLinkModeBtn')?.classList.remove('btn-impact-on');
-          renderMapTree();
+        } else {
+          tryLink(nid);
         }
         return;
       }
@@ -2473,14 +2734,16 @@ function renderMapTree() {
       card.setPointerCapture?.(e.pointerId);
       const startX = e.clientX;
       const startY = e.clientY;
-      const orig = posMap.get(mid);
+      const orig = posMap.get(nid);
       let moved = false;
 
       const onMove = (ev) => {
-        const nx = Math.max(20, Math.min(2180, Math.round(orig.x + (ev.clientX - startX))));
-        const ny = Math.max(20, Math.min(1420, Math.round(orig.y + (ev.clientY - startY))));
+        const dx = (ev.clientX - startX) / mapTreeZoom;
+        const dy = (ev.clientY - startY) / mapTreeZoom;
+        const nx = Math.max(20, Math.min(2560, Math.round(orig.x + dx)));
+        const ny = Math.max(20, Math.min(1620, Math.round(orig.y + dy)));
         if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 4) moved = true;
-        posMap.set(mid, { x: nx, y: ny });
+        posMap.set(nid, { ...orig, x: nx, y: ny });
         card.style.left = `${nx}px`;
         card.style.top = `${ny}px`;
         drawEdges();
@@ -2489,10 +2752,21 @@ function renderMapTree() {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         if (moved) {
-          const finalPos = posMap.get(mid);
-          m.graphX = finalPos.x;
-          m.graphY = finalPos.y;
-          await adapter.upsertMap({ ...m, graphX: finalPos.x, graphY: finalPos.y });
+          const finalPos = posMap.get(nid);
+          nodeObj.ref.graphX = finalPos.x;
+          nodeObj.ref.graphY = finalPos.y;
+          if (ntype === 'map') {
+            await adapter.upsertMap({ ...nodeObj.ref, graphX: finalPos.x, graphY: finalPos.y });
+          } else {
+            const scenesArr = structuredClone(getSessionScenes());
+            const t = scenesArr.find((x) => x.id === nid);
+            if (t) {
+              t.graphX = finalPos.x;
+              t.graphY = finalPos.y;
+              roomState.session.scenes = scenesArr;
+              await adapter.setScenes?.(scenesArr);
+            }
+          }
         }
       };
       window.addEventListener('pointermove', onMove);
@@ -2500,3 +2774,510 @@ function renderMapTree() {
     });
   });
 }
+
+// ============================================================================
+// UNDO (CTRL+Z / CMD+Z) & RIGHT PANEL SPLIT TABS
+// ============================================================================
+function pushUndo(action) {
+  undoStack.push(action);
+  if (undoStack.length > 30) undoStack.shift();
+  const btn = document.getElementById('undoBtn');
+  if (btn) btn.disabled = undoStack.length === 0;
+}
+
+async function performUndo() {
+  if (undoStack.length === 0) return showToast('되돌릴 작업이 없습니다.');
+  const act = undoStack.pop();
+  const btn = document.getElementById('undoBtn');
+  if (btn) btn.disabled = undoStack.length === 0;
+
+  if (act.kind === 'moveToken') {
+    const tok = roomState.tokens.find((t) => t.id === act.tokenId);
+    if (tok) {
+      tok.x = act.x;
+      tok.y = act.y;
+    }
+    syncCanvasState();
+    await adapter.moveToken(act.tokenId, act.x, act.y);
+    showToast('토큰 이동을 되돌렸습니다.');
+  } else if (act.kind === 'deleteToken') {
+    await adapter.upsertToken(act.token);
+    showToast(`"${act.token.name}" 토큰을 복원했습니다.`);
+  } else if (act.kind === 'movePortal') {
+    const m = roomState.maps.find((x) => x.id === act.mapId);
+    if (m && Array.isArray(m.portals)) {
+      const p = m.portals.find((x) => x.id === act.portalId);
+      if (p) {
+        p.x = act.x;
+        p.y = act.y;
+        syncCanvasState();
+        await adapter.upsertMap({ ...m });
+        showToast('포탈/씬 이동을 되돌렸습니다.');
+      }
+    }
+  } else if (act.kind === 'moveShape') {
+    const m = roomState.maps.find((x) => x.id === act.mapId);
+    if (m && Array.isArray(m.shapes)) {
+      const sh = m.shapes.find((x) => x.id === act.shapeId);
+      if (sh) {
+        sh.x = act.x;
+        sh.y = act.y;
+        syncCanvasState();
+        await adapter.upsertMap({ ...m });
+        showToast('도형 이동을 되돌렸습니다.');
+      }
+    }
+  } else if (act.kind === 'deleteShape') {
+    const m = roomState.maps.find((x) => x.id === act.mapId);
+    if (m) {
+      const shapes = [...(Array.isArray(m.shapes) ? m.shapes : []), act.shape];
+      m.shapes = shapes;
+      syncCanvasState();
+      await adapter.upsertMap({ ...m, shapes });
+      showToast('삭제된 도형을 복원했습니다.');
+    }
+  }
+}
+
+document.getElementById('undoBtn')?.addEventListener('click', performUndo);
+window.addEventListener('keydown', (e) => {
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+    if (undoStack.length > 0) {
+      e.preventDefault();
+      performUndo();
+    }
+  }
+});
+
+function switchRightTab(tab) {
+  rightTab = tab === 'rolls' ? 'rolls' : 'chat';
+  document.querySelectorAll('[data-right-tab]').forEach((b) => b.classList.toggle('active', b.dataset.rightTab === rightTab));
+  document.getElementById('chatLog')?.classList.toggle('hidden', rightTab !== 'chat');
+  document.getElementById('rollLog')?.classList.toggle('hidden', rightTab !== 'rolls');
+  if (rightTab === 'rolls') {
+    const host = document.getElementById('chatEphemeralRolls');
+    if (host) host.innerHTML = '';
+  }
+}
+
+document.querySelectorAll('[data-right-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => switchRightTab(btn.dataset.rightTab));
+});
+
+// ============================================================================
+// GM RECON MODE BUTTONS (SUMMON PLAYERS / RETURN TO PLAYERS)
+// ============================================================================
+document.getElementById('summonPlayersBtn')?.addEventListener('click', async () => {
+  if (!roomState.isGm || !gmViewMapId) return;
+  await adapter.setActiveMap(gmViewMapId);
+  renderGmReconBar();
+  showToast('모든 플레이어를 이 맵으로 불러왔습니다!');
+});
+
+document.getElementById('returnToPlayersBtn')?.addEventListener('click', () => {
+  if (!roomState.isGm) return;
+  gmViewMapId = roomState.session?.activeMapId || null;
+  renderMapToolbar();
+  renderGmReconBar();
+  syncCanvasState();
+});
+
+// ============================================================================
+// BASIC MAP SHAPES / PROPS (RECT / CIRCLE / TRIANGLE / LINE)
+// ============================================================================
+function openShapeModal(existing = null) {
+  if (!roomState.isGm) return;
+  document.getElementById('shapeModalTitle').textContent = existing ? '도형 편집' : '맵 도형 / 오브젝트 배치';
+  document.getElementById('shapeEditId').value = existing?.id || '';
+  document.getElementById('shapeKind').value = existing?.kind || 'rect';
+  document.getElementById('shapeColor').value = existing?.color || '#64748b';
+  document.getElementById('shapeW').value = existing?.w || 140;
+  document.getElementById('shapeH').value = existing?.h || 90;
+  document.getElementById('shapeLabel').value = existing?.label || '';
+  document.getElementById('shapeDeleteBtn').classList.toggle('hidden', !existing);
+  document.getElementById('shapeSaveBtn').textContent = existing ? '저장' : '배치';
+  document.getElementById('shapeModal')?.classList.remove('hidden');
+}
+
+document.getElementById('addShapeBtn')?.addEventListener('click', () => openShapeModal(null));
+
+document.getElementById('shapeSaveBtn')?.addEventListener('click', async () => {
+  const m = getActiveMap();
+  if (!m || !roomState.isGm) return;
+  const editId = document.getElementById('shapeEditId').value.trim();
+  const shapeObj = {
+    id: editId || `sh_${Date.now()}`,
+    kind: document.getElementById('shapeKind').value,
+    color: document.getElementById('shapeColor').value || '#64748b',
+    w: Math.max(20, Math.min(1200, Number(document.getElementById('shapeW').value) || 140)),
+    h: Math.max(20, Math.min(1200, Number(document.getElementById('shapeH').value) || 90)),
+    label: document.getElementById('shapeLabel').value.trim().slice(0, 20),
+  };
+  const shapes = Array.isArray(m.shapes) ? structuredClone(m.shapes) : [];
+  if (editId) {
+    const idx = shapes.findIndex((s) => s.id === editId);
+    if (idx >= 0) shapes[idx] = { ...shapes[idx], ...shapeObj };
+  } else {
+    const c = vttCanvas?.getViewportCenterWorld() || { x: 400, y: 300 };
+    shapes.push({ ...shapeObj, x: c.x, y: c.y });
+  }
+  m.shapes = shapes;
+  syncCanvasState();
+  await adapter.upsertMap({ ...m, shapes });
+  document.getElementById('shapeModal')?.classList.add('hidden');
+  showToast(editId ? '도형을 수정했습니다.' : '도형을 맵에 배치했습니다. 드래그로 이동 / 우클릭으로 편집');
+});
+
+document.getElementById('shapeDeleteBtn')?.addEventListener('click', async () => {
+  const m = getActiveMap();
+  const editId = document.getElementById('shapeEditId').value.trim();
+  if (!m || !editId || !roomState.isGm) return;
+  const prev = (Array.isArray(m.shapes) ? m.shapes : []).find((s) => s.id === editId);
+  if (prev) pushUndo({ kind: 'deleteShape', mapId: m.id, shape: structuredClone(prev) });
+  const shapes = (Array.isArray(m.shapes) ? m.shapes : []).filter((s) => s.id !== editId);
+  m.shapes = shapes;
+  syncCanvasState();
+  await adapter.upsertMap({ ...m, shapes });
+  document.getElementById('shapeModal')?.classList.add('hidden');
+  showToast('도형을 삭제했습니다. (Ctrl+Z로 복원)');
+});
+
+// ============================================================================
+// NPC SHEET TAB (GM ONLY)
+// ============================================================================
+function getSessionNpcs() {
+  return Array.isArray(roomState.session?.npcs) ? roomState.session.npcs : [];
+}
+
+function renderNpcTab(el) {
+  if (!el || !roomState.isGm) return;
+  const npcs = getSessionNpcs();
+  el.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+      <strong style="font-size:13px;">NPC 시트 (${npcs.length})</strong>
+      <button type="button" class="btn btn-sm btn-primary" id="addNpcBtn">+ NPC</button>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:8px;">
+      ${npcs.length === 0
+        ? '<div class="muted-note">등록된 NPC가 없습니다. 상인·경비병·의뢰인 등을 추가하고 맵에 배치하세요.</div>'
+        : npcs.map((n) => `
+          <div class="npc-card">
+            <div class="npc-card-head">
+              <div class="npc-avatar">${n.imageUrl ? `<img src="${esc(n.imageUrl)}" referrerpolicy="no-referrer" />` : esc(String(n.name || 'N').slice(0, 2))}</div>
+              <div style="flex:1; min-width:0;">
+                <div style="font-weight:800; font-size:13px;">${esc(n.name)}</div>
+                <div class="text-muted" style="font-size:11px;">${esc(n.role || 'NPC')} · HP ${n.hp}/${n.maxHp || n.hp} · 장갑 ${n.armor || 0} · ${esc(n.damageDie || '1d6')}</div>
+              </div>
+            </div>
+            ${n.notes ? `<div style="font-size:11.5px; color:var(--text-muted);">${esc(n.notes)}</div>` : ''}
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-sm btn-primary" style="flex:1;" data-spawn-npc="${esc(n.id)}">맵에 배치</button>
+              <button type="button" class="btn btn-sm" data-edit-npc="${esc(n.id)}">편집</button>
+            </div>
+          </div>
+        `).join('')}
+    </div>
+  `;
+
+  el.querySelector('#addNpcBtn')?.addEventListener('click', () => openNpcModal(null));
+  el.querySelectorAll('[data-edit-npc]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const n = npcs.find((x) => x.id === btn.dataset.editNpc);
+      if (n) openNpcModal(n);
+    });
+  });
+  el.querySelectorAll('[data-spawn-npc]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const n = npcs.find((x) => x.id === btn.dataset.spawnNpc);
+      if (!n) return;
+      const c = vttCanvas?.getViewportCenterWorld() || { x: 400, y: 300 };
+      await adapter.upsertToken({
+        mapId: getActiveMap().id,
+        kind: 'npc',
+        name: n.name,
+        ownerUid: currentUid(),
+        linkedId: n.id,
+        imageUrl: n.imageUrl || '',
+        color: '#0f766e',
+        x: c.x,
+        y: c.y,
+        size: 1,
+        hp: Number(n.hp) || 12,
+        maxHp: Number(n.maxHp || n.hp) || 12,
+      });
+      showToast(`"${n.name}" NPC 토큰을 맵에 배치했습니다.`);
+    });
+  });
+}
+
+function openNpcModal(existing = null) {
+  document.getElementById('npcModalTitle').textContent = existing ? 'NPC 편집' : 'NPC 시트 추가';
+  document.getElementById('npcEditId').value = existing?.id || '';
+  document.getElementById('npcName').value = existing?.name || '';
+  document.getElementById('npcRole').value = existing?.role || '';
+  document.getElementById('npcHp').value = existing?.maxHp || existing?.hp || 12;
+  document.getElementById('npcArmor').value = existing?.armor || 0;
+  document.getElementById('npcDamageDie').value = existing?.damageDie || '1d6';
+  document.getElementById('npcImageUrl').value = existing?.imageUrl || '';
+  document.getElementById('npcNotes').value = existing?.notes || '';
+  document.getElementById('npcDeleteBtn').classList.toggle('hidden', !existing);
+  document.getElementById('npcModal')?.classList.remove('hidden');
+}
+
+document.getElementById('npcSaveBtn')?.addEventListener('click', async () => {
+  if (!roomState.isGm) return;
+  const editId = document.getElementById('npcEditId').value.trim();
+  const maxHp = Math.max(1, Number(document.getElementById('npcHp').value) || 12);
+  const npc = {
+    id: editId || `npc_${Date.now()}`,
+    name: document.getElementById('npcName').value.trim() || '새 NPC',
+    role: document.getElementById('npcRole').value.trim(),
+    hp: maxHp,
+    maxHp,
+    armor: Math.max(0, Number(document.getElementById('npcArmor').value) || 0),
+    damageDie: document.getElementById('npcDamageDie').value.trim() || '1d6',
+    imageUrl: document.getElementById('npcImageUrl').value.trim(),
+    notes: document.getElementById('npcNotes').value.trim(),
+  };
+  const npcs = structuredClone(getSessionNpcs());
+  if (editId) {
+    const idx = npcs.findIndex((x) => x.id === editId);
+    if (idx >= 0) npcs[idx] = npc;
+  } else {
+    npcs.push(npc);
+  }
+  roomState.session.npcs = npcs;
+  await adapter.setNpcs?.(npcs);
+  document.getElementById('npcModal')?.classList.add('hidden');
+  renderLeftPane();
+  showToast(`"${npc.name}" NPC를 저장했습니다.`);
+});
+
+document.getElementById('npcDeleteBtn')?.addEventListener('click', async () => {
+  const editId = document.getElementById('npcEditId').value.trim();
+  if (!editId || !roomState.isGm) return;
+  const npcs = getSessionNpcs().filter((x) => x.id !== editId);
+  roomState.session.npcs = npcs;
+  await adapter.setNpcs?.(npcs);
+  document.getElementById('npcModal')?.classList.add('hidden');
+  renderLeftPane();
+  showToast('NPC를 삭제했습니다.');
+});
+
+// ============================================================================
+// POKEMON-STYLE BATTLE SCENE OVERLAY (TEAM ASSIGN + BG TEMPLATES)
+// ============================================================================
+const BUILTIN_BATTLE_BGS = [
+  { key: 'forest', name: '🌿 숲속 공터' },
+  { key: 'dungeon', name: '🪨 던전 석실' },
+  { key: 'canyon', name: '🏜 황야 협곡' },
+  { key: 'castle', name: '🏰 성문 광장' },
+  { key: 'snow', name: '❄️ 설원 빙하' },
+  { key: 'volcano', name: '🔥 화산 지대' },
+];
+
+let battleTeamMap = new Map(); // tokenId -> 'ally' | 'enemy' | 'out'
+let battleBgKey = 'forest';
+let battleBgUrl = '';
+let battleExcludeAllNpcs = false;
+
+function openBattleOverlay() {
+  const curMapId = getActiveMap()?.id;
+  const tokens = (roomState.tokens || []).filter((t) => !t.mapId || t.mapId === curMapId);
+  battleTeamMap = new Map();
+  tokens.forEach((t) => {
+    if (t.kind === 'pc') battleTeamMap.set(t.id, 'ally');
+    else if (t.kind === 'npc') battleTeamMap.set(t.id, battleExcludeAllNpcs ? 'out' : 'enemy');
+    else battleTeamMap.set(t.id, 'enemy');
+  });
+  document.getElementById('battleOverlay')?.classList.remove('hidden');
+  document.getElementById('battleSetupPanel')?.classList.toggle('hidden', !roomState.isGm);
+  renderBattleSetup();
+  renderBattleArena();
+}
+
+document.getElementById('openBattleBtn')?.addEventListener('click', openBattleOverlay);
+document.getElementById('battleExitBtn')?.addEventListener('click', () => {
+  document.getElementById('battleOverlay')?.classList.add('hidden');
+});
+document.getElementById('battleSetupToggleBtn')?.addEventListener('click', () => {
+  document.getElementById('battleSetupPanel')?.classList.toggle('hidden');
+});
+
+function renderBattleSetup() {
+  const panel = document.getElementById('battleSetupPanel');
+  if (!panel || !roomState.isGm) return;
+  const curMapId = getActiveMap()?.id;
+  const tokens = (roomState.tokens || []).filter((t) => !t.mapId || t.mapId === curMapId);
+  const customBgs = Array.isArray(roomState.session?.battleTemplates) ? roomState.session.battleTemplates : [];
+
+  panel.innerHTML = `
+    <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; justify-content:space-between;">
+      <strong style="font-size:12.5px;">배경 템플릿</strong>
+      <div style="display:flex; flex-wrap:wrap; gap:4px;">
+        ${BUILTIN_BATTLE_BGS.map((bg) => `<button type="button" class="class-pick-chip ${!battleBgUrl && battleBgKey === bg.key ? 'picked' : ''}" data-bt-bg="${bg.key}">${bg.name}</button>`).join('')}
+        ${customBgs.map((c) => `<button type="button" class="class-pick-chip ${battleBgUrl === c.imageUrl ? 'picked' : ''}" data-bt-url="${esc(c.imageUrl)}">🖼 ${esc(c.name)}</button>`).join('')}
+        <button type="button" class="class-pick-chip" id="btSaveCustomBgBtn">+ 배경 저장</button>
+      </div>
+    </div>
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+      <strong style="font-size:12.5px;">참여 토큰 팀 편성</strong>
+      <button type="button" class="btn btn-sm ${battleExcludeAllNpcs ? 'btn-primary' : ''}" id="btToggleNpcsBtn">
+        ${battleExcludeAllNpcs ? 'NPC 일괄 포함하기' : 'NPC 일괄 제외'}
+      </button>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:4px;">
+      ${tokens.map((t) => {
+        const team = battleTeamMap.get(t.id) || 'enemy';
+        return `
+          <div class="battle-roster-row">
+            <span>${t.kind === 'pc' ? '🔵' : (t.kind === 'npc' ? '🟢' : '🔴')} <strong>${esc(t.name)}</strong> <span class="text-muted">(${t.hp}/${t.maxHp})</span></span>
+            <div class="battle-team-btns">
+              <button type="button" class="btn btn-sm ${team === 'ally' ? 'active-ally' : ''}" data-bt-assign="${esc(t.id)}" data-team="ally">아군</button>
+              <button type="button" class="btn btn-sm ${team === 'enemy' ? 'active-enemy' : ''}" data-bt-assign="${esc(t.id)}" data-team="enemy">적군</button>
+              <button type="button" class="btn btn-sm ${team === 'out' ? 'active-out' : ''}" data-bt-assign="${esc(t.id)}" data-team="out">제외</button>
+            </div>
+          </div>
+        `;
+      }).join('') || '<div class="muted-note">현재 맵에 배치된 토큰이 없습니다.</div>'}
+    </div>
+    <div style="display:flex; justify-content:flex-end;">
+      <button type="button" class="btn btn-sm btn-primary" id="btStartCloseSetupBtn">⚔ 전투 집중 (패널 접기)</button>
+    </div>
+  `;
+
+  panel.querySelectorAll('[data-bt-bg]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      battleBgKey = btn.dataset.btBg;
+      battleBgUrl = '';
+      renderBattleSetup();
+      renderBattleArena();
+    });
+  });
+  panel.querySelectorAll('[data-bt-url]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      battleBgUrl = btn.dataset.btUrl;
+      renderBattleSetup();
+      renderBattleArena();
+    });
+  });
+  panel.querySelector('#btSaveCustomBgBtn')?.addEventListener('click', async () => {
+    const name = prompt('저장할 배경 템플릿 이름 (예: 왕성 지하):');
+    if (!name || !name.trim()) return;
+    const url = prompt('배경 이미지 URL (https://...):');
+    if (!url || !url.trim()) return;
+    const next = [...customBgs, { id: `bt_${Date.now()}`, name: name.trim(), imageUrl: url.trim() }];
+    roomState.session.battleTemplates = next;
+    battleBgUrl = url.trim();
+    await adapter.setBattleTemplates?.(next);
+    renderBattleSetup();
+    renderBattleArena();
+    showToast(`"${name.trim()}" 배경 템플릿을 저장했습니다.`);
+  });
+  panel.querySelector('#btToggleNpcsBtn')?.addEventListener('click', () => {
+    battleExcludeAllNpcs = !battleExcludeAllNpcs;
+    tokens.forEach((t) => {
+      if (t.kind === 'npc') battleTeamMap.set(t.id, battleExcludeAllNpcs ? 'out' : 'enemy');
+    });
+    renderBattleSetup();
+    renderBattleArena();
+  });
+  panel.querySelectorAll('[data-bt-assign]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      battleTeamMap.set(btn.dataset.btAssign, btn.dataset.team);
+      renderBattleSetup();
+      renderBattleArena();
+    });
+  });
+  panel.querySelector('#btStartCloseSetupBtn')?.addEventListener('click', () => {
+    panel.classList.add('hidden');
+  });
+}
+
+function renderBattleArena() {
+  const bgEl = document.getElementById('battleBg');
+  const enemyEl = document.getElementById('battleEnemySide');
+  const allyEl = document.getElementById('battleAllySide');
+  if (!bgEl || !enemyEl || !allyEl) return;
+
+  bgEl.className = `battle-bg ${battleBgUrl ? '' : `tpl-${battleBgKey}`}`;
+  bgEl.style.backgroundImage = battleBgUrl ? `url("${battleBgUrl}")` : '';
+
+  const curMapId = getActiveMap()?.id;
+  const tokens = (roomState.tokens || []).filter((t) => !t.mapId || t.mapId === curMapId);
+
+  const renderFighter = (t) => {
+    const maxHp = Math.max(1, Number(t.maxHp) || 1);
+    const hp = Math.max(0, Math.min(maxHp, Number(t.hp) || 0));
+    const pct = Math.round((hp / maxHp) * 100);
+    const fillCls = pct <= 25 ? 'low' : (pct <= 55 ? 'mid' : '');
+    const isTgt = t.id === selectedTokenId || (t.kind === 'monster' && t.linkedId === targetMonsterId);
+    return `
+      <div class="battle-fighter ${isTgt ? 'targeted' : ''}" data-bf-id="${esc(t.id)}">
+        <div class="battle-hp-card">
+          <div class="battle-hp-head">
+            <span>${esc(t.name)}</span>
+            <span>${hp}/${maxHp}</span>
+          </div>
+          <div class="battle-hp-bar-bg">
+            <div class="battle-hp-bar-fill ${fillCls}" style="width:${pct}%;"></div>
+          </div>
+        </div>
+        <div class="battle-sprite-wrap">
+          <div class="battle-platform"></div>
+          <div class="battle-sprite ${t.kind === 'monster' ? 'is-monster' : (t.kind === 'npc' ? 'is-npc' : '')}">
+            ${t.imageUrl ? `<img src="${esc(t.imageUrl)}" referrerpolicy="no-referrer" />` : esc(String(t.name || '?').slice(0, 2))}
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const allies = tokens.filter((t) => (battleTeamMap.get(t.id) || (t.kind === 'pc' ? 'ally' : 'enemy')) === 'ally');
+  const enemies = tokens.filter((t) => (battleTeamMap.get(t.id) || (t.kind === 'pc' ? 'ally' : 'enemy')) === 'enemy');
+
+  enemyEl.innerHTML = enemies.map(renderFighter).join('') || '<div class="muted-note">상대 팀 없음</div>';
+  allyEl.innerHTML = allies.map(renderFighter).join('') || '<div class="muted-note">우리 팀 없음</div>';
+
+  document.querySelectorAll('[data-bf-id]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const tok = tokens.find((x) => x.id === el.dataset.bfId);
+      if (!tok) return;
+      selectedTokenId = tok.id;
+      if (tok.kind === 'monster' && tok.linkedId) targetMonsterId = tok.linkedId;
+      document.getElementById('battleCmdLabel').textContent = `타겟: ${tok.name} (HP ${tok.hp}/${tok.maxHp})`;
+      renderChatTargetBadge();
+      renderBattleArena();
+    });
+  });
+}
+
+document.getElementById('battleQuick2d6Btn')?.addEventListener('click', () => {
+  const res = rollExpression('2d6');
+  const breakdown = formatRollBreakdown(res);
+  adapter.sendMessage?.({
+    type: 'roll',
+    senderName: getMyNickname(),
+    senderRole: roomState.isGm ? 'gm' : 'player',
+    text: breakdown,
+    isSecret: false,
+    payload: { expression: '2d6', breakdown, total: res.total, label: '배틀 판정' },
+  });
+});
+
+document.getElementById('battleQuickDmgBtn')?.addEventListener('click', () => {
+  const ch = getMyActiveCharacter();
+  const expr = ch?.damageDie || '1d8';
+  const res = rollExpression(expr);
+  const breakdown = formatRollBreakdown(res);
+  adapter.sendMessage?.({
+    type: 'roll',
+    senderName: ch?.name || getMyNickname(),
+    senderRole: roomState.isGm ? 'gm' : 'player',
+    text: breakdown,
+    isSecret: false,
+    payload: { expression: expr, breakdown, total: res.total, label: '피해 굴림' },
+  });
+});

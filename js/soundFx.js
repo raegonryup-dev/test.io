@@ -281,3 +281,10 @@ export function playMessageRollSound(msg) {
         : (p.dwOutcome?.tier || 'neutral');
   setTimeout(() => playOutcomeSound(tier, isCombat, false), 200);
 }
+
+/** Subtle sonar ripple sound for map ping */
+export function playPingSound() {
+  if (!enabled) return;
+  playTone(880, 0, 0.14, 'sine', 0.10, 1174.66);
+  playTone(1318.5, 0.08, 0.24, 'sine', 0.07, 1318.5);
+}

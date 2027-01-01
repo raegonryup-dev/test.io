@@ -6,7 +6,7 @@
   <title>Tabletop VTT — 실시간 웹 TRPG 테이블</title>
   <meta name="description" content="설치 없이 PC, 태블릿, 모바일 브라우저에서 즉시 접속하는 실시간 웹 TRPG 버추얼 테이블탑(VTT). 던전 월드 룰 자동 판정, 인터랙티브 맵, 캐릭터 시트 및 몬스터 트래커 지원." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='12' fill='%23191e26' stroke='%23d4a039' stroke-width='4'/%3E%3Cpolygon points='32,12 52,24 52,40 32,52 12,40 12,24' fill='none' stroke='%23d4a039' stroke-width='3.5'/%3E%3Ctext x='32' y='38' font-family='sans-serif' font-weight='800' font-size='18' text-anchor='middle' fill='%23ece7dc'%3E20%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./css/styles.css?v=vtt7" />
+  <link rel="stylesheet" href="./css/styles.css?v=vtt8" />
 </head>
 <body>
   <!-- ========================================================================
@@ -120,15 +120,17 @@
     </header>
 
     <main class="workspace" id="workspaceGrid" data-mobile-tab="map">
-      <!-- LEFT COLLAPSIBLE PANEL: Sheet / Monster Tracker / Rulebook -->
+      <!-- LEFT COLLAPSIBLE PANEL: Sheet / Monster Tracker (GM) / NPC (GM) / Rulebook -->
       <aside class="pane-left" id="paneLeft">
         <div class="subtabs" role="tablist">
           <button type="button" class="subtab-btn active" data-left-tab="sheet">내 시트</button>
-          <button type="button" class="subtab-btn" data-left-tab="monsters">몬스터</button>
+          <button type="button" class="subtab-btn gm-only" data-left-tab="monsters">몬스터</button>
+          <button type="button" class="subtab-btn gm-only" data-left-tab="npcs">NPC</button>
           <button type="button" class="subtab-btn" data-left-tab="rules">룰북</button>
         </div>
         <div class="pane-scroll" id="leftTabSheet"></div>
         <div class="pane-scroll hidden" id="leftTabMonsters"></div>
+        <div class="pane-scroll hidden" id="leftTabNpcs"></div>
         <div class="pane-scroll hidden" id="leftTabRules"></div>
       </aside>
 
@@ -138,15 +140,27 @@
       <section class="pane-center">
         <div class="map-toolbar">
           <div class="toolbar-group">
-            <select id="mapSelect" class="input-sm" style="width:auto; max-width:150px;" aria-label="장면 맵 선택"></select>
-            <button type="button" class="btn btn-sm" id="openMapTreeBtn" title="옵시디언 캔버스처럼 맵 계층과 이동 화살표를 확인·편집하고 원하는 맵으로 바로 이동합니다">🌳 맵 트리</button>
+            <select id="mapSelect" class="input-sm gm-only" style="width:auto; max-width:140px;" aria-label="장면 맵 선택"></select>
+            <button type="button" class="btn btn-sm gm-only" id="openMapTreeBtn" title="옵시디언 캔버스처럼 맵·상황 씬 계층과 이동 화살표를 확인·편집합니다">🌳 맵 트리</button>
             <button type="button" class="btn btn-sm gm-only" id="addMapBtn">+ 맵</button>
             <button type="button" class="btn btn-sm gm-only" id="editMapBtn">설정</button>
-            <button type="button" class="btn btn-sm gm-only" id="addPortalBtn" title="맵 위에 다른 맵이나 상점/대장간 같은 상황 씬으로 연결되는 포탈 핀을 배치합니다">+ 포탈/씬</button>
+            <button type="button" class="btn btn-sm gm-only" id="addPortalBtn" title="다른 맵·상황 씬·배틀 씬으로 연결되는 핀을 배치합니다">+ 포탈/씬</button>
+            <button type="button" class="btn btn-sm gm-only" id="addShapeBtn" title="사각형·원형·삼각형·화살표 등 기본 도형을 맵에 배치합니다">◼ 도형</button>
+            <button type="button" class="btn btn-sm gm-only btn-battle-launch" id="openBattleBtn" title="포켓몬 스타일 배틀 씬을 엽니다">⚔ 배틀 씬</button>
           </div>
           <div class="toolbar-group">
+            <button type="button" class="btn btn-sm" id="undoBtn" title="실행 취소 (Ctrl+Z)" disabled>↩ 취소</button>
             <button type="button" class="btn btn-sm" id="snapToggleBtn">스냅 ON</button>
             <button type="button" class="btn btn-sm btn-primary" id="addTokenBtn">+ 토큰</button>
+          </div>
+        </div>
+
+        <!-- GM Recon Mode Banner (when viewing a different map than players) -->
+        <div class="gm-recon-bar hidden" id="gmReconBar">
+          <span id="gmReconText">👁 정찰 중</span>
+          <div style="display:flex; gap:6px; margin-left:auto;">
+            <button type="button" class="btn btn-sm btn-primary" id="summonPlayersBtn">📢 플레이어들 불러오기</button>
+            <button type="button" class="btn btn-sm" id="returnToPlayersBtn">↩ 플레이어 위치로</button>
           </div>
         </div>
 
@@ -154,7 +168,7 @@
         <div class="map-nav-bar hidden" id="mapNavBar">
           <button type="button" class="btn btn-sm btn-primary" id="mapBackBtn">← 이전 맵으로</button>
           <div class="map-breadcrumb" id="mapBreadcrumb"></div>
-          <button type="button" class="btn btn-sm" id="navOpenTreeBtn" style="margin-left:auto;">🌳 맵 트리</button>
+          <button type="button" class="btn btn-sm gm-only" id="navOpenTreeBtn" style="margin-left:auto;">🌳 맵 트리</button>
         </div>
 
         <div class="canvas-wrap" id="canvasWrap">
@@ -189,19 +203,46 @@
               <div class="scene-overlay-body" id="sceneOverlayBody"></div>
             </div>
           </div>
+
+          <!-- Pokemon-Style Battle Scene Overlay -->
+          <div class="battle-overlay hidden" id="battleOverlay">
+            <div class="battle-bg" id="battleBg"></div>
+            <div class="battle-topbar">
+              <button type="button" class="btn btn-sm btn-primary" id="battleExitBtn">← 맵으로 돌아가기</button>
+              <span class="badge badge-danger" style="font-weight:900;">⚔ BATTLE SCENE</span>
+              <button type="button" class="btn btn-sm gm-only" id="battleSetupToggleBtn">팀 편성 / 배경</button>
+            </div>
+            <div class="battle-setup-panel hidden" id="battleSetupPanel"></div>
+            <div class="battle-arena" id="battleArena">
+              <div class="battle-side enemy-side" id="battleEnemySide"></div>
+              <div class="battle-side ally-side" id="battleAllySide"></div>
+            </div>
+            <div class="battle-command-bar" id="battleCommandBar">
+              <span id="battleCmdLabel" class="text-muted">상대 토큰을 클릭해 타겟팅하세요</span>
+              <div style="display:flex; gap:6px; flex-wrap:wrap; margin-left:auto;">
+                <button type="button" class="btn btn-sm" id="battleQuick2d6Btn">2d6 판정</button>
+                <button type="button" class="btn btn-sm btn-danger" id="battleQuickDmgBtn">피해 굴림</button>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
       <div class="pane-resizer desktop-only" id="resizerRight" title="드래그하여 우측 채팅 너비 조절" aria-label="우측 채팅 너비 조절"></div>
 
-      <!-- RIGHT PANEL: REALTIME CHAT, DICE LOG, QUICK DICE BAR -->
+      <!-- RIGHT PANEL: SPLIT CHAT / ROLL LOG + QUICK DICE BAR -->
       <aside class="pane-right">
         <div class="chat-header">
-          <span>채팅 &amp; 주사위 로그</span>
+          <div class="right-tabs" role="tablist">
+            <button type="button" class="right-tab-btn active" data-right-tab="chat">채팅</button>
+            <button type="button" class="right-tab-btn" data-right-tab="rolls">판정 기록 <span class="badge badge-gold" id="rollCountBadge" style="font-size:10px; padding:1px 5px;">0</span></button>
+          </div>
           <span class="badge badge-neutral" id="chatTargetBadge">타겟 없음</span>
         </div>
 
+        <div class="chat-ephemeral-rolls" id="chatEphemeralRolls" aria-live="polite"></div>
         <div class="chat-log" id="chatLog" role="log" aria-live="polite"></div>
+        <div class="chat-log hidden" id="rollLog" role="log" aria-live="polite"></div>
 
         <div class="quick-dice-bar" aria-label="빠른 주사위 바">
           <button type="button" class="dice-chip" id="secretRollToggle" title="GM 비밀 굴림 토글">공개</button>
@@ -418,6 +459,7 @@
           <select id="portalKind">
             <option value="map">다른 맵으로 이동 (계층 이동)</option>
             <option value="scene">상황 씬 열기 (상점·대장간·여관 등)</option>
+            <option value="battle">배틀 씬 시작 (포켓몬 스타일 전투)</option>
           </select>
         </label>
         <label class="field-stack">아이콘
@@ -429,7 +471,7 @@
             <option value="🛒">🛒 상점</option>
             <option value="⚒">⚒ 대장간</option>
             <option value="🍺">🍺 여관/선술집</option>
-            <option value="⚔">⚔ 던전/전투</option>
+            <option value="⚔">⚔ 배틀/던전</option>
           </select>
         </label>
       </div>
@@ -467,26 +509,111 @@
     </div>
   </div>
 
-  <!-- Obsidian-Canvas Style Map Hierarchy Mindmap Modal -->
+  <!-- Obsidian-Canvas Style Map & Scene Hierarchy Mindmap Modal -->
   <div id="mapTreeModal" class="modal-backdrop hidden">
     <div class="modal-card maptree-modal-card">
       <div class="maptree-head">
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-          <h3 style="margin:0;">🌳 맵 계층 트리 (캔버스)</h3>
-          <span class="text-muted" id="mapTreeHint" style="font-size:12px;">화살표 출발지 = 상위 맵 · 도착지 = 하위 맵 · 카드를 드래그해 정리하세요</span>
+          <h3 style="margin:0;">🌳 맵 &amp; 씬 계층 트리</h3>
+          <span class="text-muted" id="mapTreeHint" style="font-size:12px;">출발=상위 · 도착=하위 · 카드를 드래그해 정리하세요</span>
         </div>
         <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm" id="mapTreeZoomOutBtn" title="축소">−</button>
+          <span id="mapTreeZoomLabel" style="font-size:12px; font-weight:800; min-width:42px; text-align:center;">100%</span>
+          <button type="button" class="btn btn-sm" id="mapTreeZoomInBtn" title="확대">+</button>
           <button type="button" class="btn btn-sm gm-only" id="mapTreeNewMapBtn">+ 새 맵</button>
-          <button type="button" class="btn btn-sm gm-only" id="mapTreeLinkModeBtn" title="클릭 후 출발 맵(상위) → 도착 맵(하위) 순서로 선택하세요">↗ 화살표 연결</button>
+          <button type="button" class="btn btn-sm gm-only" id="mapTreeNewSceneBtn">+ 상황 씬</button>
+          <button type="button" class="btn btn-sm gm-only" id="mapTreeLinkModeBtn" title="클릭 후 출발 노드 → 도착 노드 순서로 선택하세요">↗ 연결</button>
           <button type="button" class="btn btn-sm gm-only" id="mapTreeAutoLayoutBtn" title="계층에 따라 자동 정렬">정렬</button>
           <button type="button" class="btn btn-sm" data-close-modal="mapTreeModal">닫기</button>
         </div>
       </div>
       <div class="maptree-viewport" id="mapTreeViewport">
         <div class="maptree-stage" id="mapTreeStage">
-          <svg class="maptree-svg" id="mapTreeSvg" width="2400" height="1600"></svg>
+          <svg class="maptree-svg" id="mapTreeSvg" width="2800" height="1800"></svg>
           <div class="maptree-nodes" id="mapTreeNodes"></div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Basic Map Shape / Prop Modal (GM) -->
+  <div id="shapeModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="shapeModalTitle">맵 도형 / 오브젝트 배치</h3>
+        <button type="button" class="btn btn-sm" data-close-modal="shapeModal">닫기</button>
+      </div>
+      <input type="hidden" id="shapeEditId" />
+      <div class="form-row">
+        <label class="field-stack">도형 유형
+          <select id="shapeKind">
+            <option value="rect">◼ 사각형 (벽/방/탁자)</option>
+            <option value="circle">● 원형 (기둥/연못/모닥불)</option>
+            <option value="triangle">▲ 삼각형 (지붕/표식)</option>
+            <option value="line">→ 화살표/선 (경로/다리)</option>
+          </select>
+        </label>
+        <label class="field-stack">색상
+          <input type="color" id="shapeColor" value="#64748b" style="height:36px;" />
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="field-stack">가로 (px)
+          <input type="number" id="shapeW" min="20" max="1200" value="140" />
+        </label>
+        <label class="field-stack">세로 (px)
+          <input type="number" id="shapeH" min="20" max="1200" value="90" />
+        </label>
+      </div>
+      <label class="field-stack">라벨 (선택)
+        <input type="text" id="shapeLabel" placeholder="예: 나무 탁자, 북쪽 문, 함정 구역" maxlength="20" />
+      </label>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-danger hidden" id="shapeDeleteBtn">삭제</button>
+        <button type="button" class="btn" data-close-modal="shapeModal">취소</button>
+        <button type="button" class="btn btn-primary" id="shapeSaveBtn">배치</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- NPC Sheet Modal (GM) -->
+  <div id="npcModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="npcModalTitle">NPC 시트 추가</h3>
+        <button type="button" class="btn btn-sm" data-close-modal="npcModal">닫기</button>
+      </div>
+      <input type="hidden" id="npcEditId" />
+      <div class="form-row">
+        <label class="field-stack">이름
+          <input type="text" id="npcName" placeholder="예: 촌장 아르민" maxlength="40" />
+        </label>
+        <label class="field-stack">역할/소속
+          <input type="text" id="npcRole" placeholder="예: 상인, 경비병, 의뢰인" maxlength="40" />
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="field-stack">HP
+          <input type="number" id="npcHp" min="1" max="999" value="12" />
+        </label>
+        <label class="field-stack">장갑
+          <input type="number" id="npcArmor" min="0" max="20" value="0" />
+        </label>
+        <label class="field-stack">피해 주사위
+          <input type="text" id="npcDamageDie" value="1d6" placeholder="1d6" />
+        </label>
+      </div>
+      <label class="field-stack">이미지 URL (선택)
+        <input type="url" id="npcImageUrl" placeholder="https://..." />
+      </label>
+      <label class="field-stack">성격 / 메모 / 대사
+        <textarea id="npcNotes" rows="3" placeholder="예: 친절하지만 돈 계산에 철저하다."></textarea>
+      </label>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-danger hidden" id="npcDeleteBtn">삭제</button>
+        <button type="button" class="btn" data-close-modal="npcModal">취소</button>
+        <button type="button" class="btn btn-primary" id="npcSaveBtn">저장</button>
       </div>
     </div>
   </div>
@@ -496,6 +623,6 @@
 
   <!-- PeerJS (for instant code P2P mode) & App Entry -->
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
-  <script type="module" src="./js/app.js?v=vtt7"></script>
+  <script type="module" src="./js/app.js?v=vtt8"></script>
 </body>
 </html>

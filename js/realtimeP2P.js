@@ -146,6 +146,9 @@ export function createP2PAdapter() {
       const portals = Array.isArray(payload.portals)
         ? payload.portals
         : (Array.isArray(prev?.portals) ? prev.portals : []);
+      const shapes = Array.isArray(payload.shapes)
+        ? payload.shapes
+        : (Array.isArray(prev?.shapes) ? prev.shapes : []);
       const mapData = {
         id,
         name: String(payload.name || prev?.name || '새 맵').slice(0, 80),
@@ -155,6 +158,7 @@ export function createP2PAdapter() {
         gridEnabled: (payload.gridEnabled ?? prev?.gridEnabled) !== false,
         gridSize: Math.max(24, Math.min(160, Number(payload.gridSize ?? prev?.gridSize) || 64)),
         portals,
+        shapes,
         graphX: Number.isFinite(Number(payload.graphX)) ? Math.round(Number(payload.graphX)) : (Number.isFinite(Number(prev?.graphX)) ? Number(prev.graphX) : null),
         graphY: Number.isFinite(Number(payload.graphY)) ? Math.round(Number(payload.graphY)) : (Number.isFinite(Number(prev?.graphY)) ? Number(prev.graphY) : null),
         updatedAt: now,
@@ -174,6 +178,24 @@ export function createP2PAdapter() {
 
     if (kind === 'setMapLinks' && actorIsGm) {
       docState.session.mapLinks = Array.isArray(payload.links) ? payload.links : [];
+      commitHostMutation();
+      return;
+    }
+
+    if (kind === 'setScenes' && actorIsGm) {
+      docState.session.scenes = Array.isArray(payload.scenes) ? payload.scenes : [];
+      commitHostMutation();
+      return;
+    }
+
+    if (kind === 'setNpcs' && actorIsGm) {
+      docState.session.npcs = Array.isArray(payload.npcs) ? payload.npcs : [];
+      commitHostMutation();
+      return;
+    }
+
+    if (kind === 'setBattleTemplates' && actorIsGm) {
+      docState.session.battleTemplates = Array.isArray(payload.templates) ? payload.templates : [];
       commitHostMutation();
       return;
     }
@@ -551,6 +573,9 @@ export function createP2PAdapter() {
     upsertMap: async (m) => dispatch('upsertMap', m),
     setActiveMap: async (mapId) => dispatch('setActiveMap', { mapId }),
     setMapLinks: async (links) => dispatch('setMapLinks', { links: Array.isArray(links) ? links : [] }),
+    setScenes: async (scenes) => dispatch('setScenes', { scenes: Array.isArray(scenes) ? scenes : [] }),
+    setNpcs: async (npcs) => dispatch('setNpcs', { npcs: Array.isArray(npcs) ? npcs : [] }),
+    setBattleTemplates: async (templates) => dispatch('setBattleTemplates', { templates: Array.isArray(templates) ? templates : [] }),
     setImpactMode: async (enabled) => dispatch('setImpactMode', { enabled: Boolean(enabled) }),
     deleteMap: async (mapId) => dispatch('deleteMap', { mapId }),
     upsertToken: async (t) => dispatch('upsertToken', t),

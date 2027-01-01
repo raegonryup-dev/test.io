@@ -293,7 +293,7 @@ service cloud.firestore {
 
     function isValidSession(data) {
       return hasRequiredFields(['code', 'title', 'ruleset', 'gmUid', 'memberIds', 'isOpen', 'archived', 'activeMapId', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['code', 'title', 'ruleset', 'gmUid', 'memberIds', 'isOpen', 'archived', 'activeMapId', 'impactMode', 'mapLinksJson', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['code', 'title', 'ruleset', 'gmUid', 'memberIds', 'isOpen', 'archived', 'activeMapId', 'impactMode', 'mapLinksJson', 'scenesJson', 'npcsJson', 'battleTemplatesJson', 'createdAt', 'updatedAt'])
         && isValidSessionId(data.code)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
         && data.ruleset in ['dungeon_world', 'dnd5e', 'free']
@@ -305,6 +305,9 @@ service cloud.firestore {
         && isSafeDocId(data.activeMapId)
         && (!('impactMode' in data) || data.impactMode is bool)
         && (!('mapLinksJson' in data) || (data.mapLinksJson is string && data.mapLinksJson.size() <= 20000))
+        && (!('scenesJson' in data) || (data.scenesJson is string && data.scenesJson.size() <= 120000))
+        && (!('npcsJson' in data) || (data.npcsJson is string && data.npcsJson.size() <= 80000))
+        && (!('battleTemplatesJson' in data) || (data.battleTemplatesJson is string && data.battleTemplatesJson.size() <= 40000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -327,7 +330,7 @@ service cloud.firestore {
 
     function isValidMap(data) {
       return hasRequiredFields(['name', 'imageUrl', 'width', 'height', 'gridEnabled', 'gridSize', 'updatedAt'])
-        && hasOnlyAllowedFields(['name', 'imageUrl', 'width', 'height', 'gridEnabled', 'gridSize', 'portalsJson', 'graphX', 'graphY', 'updatedAt'])
+        && hasOnlyAllowedFields(['name', 'imageUrl', 'width', 'height', 'gridEnabled', 'gridSize', 'portalsJson', 'shapesJson', 'graphX', 'graphY', 'updatedAt'])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && isValidImageUrl(data.imageUrl, 500000)
         && data.width is int && data.width >= 400 && data.width <= 4000
@@ -335,6 +338,7 @@ service cloud.firestore {
         && data.gridEnabled is bool
         && data.gridSize is int && data.gridSize >= 24 && data.gridSize <= 160
         && (!('portalsJson' in data) || (data.portalsJson is string && data.portalsJson.size() <= 120000))
+        && (!('shapesJson' in data) || (data.shapesJson is string && data.shapesJson.size() <= 80000))
         && (!('graphX' in data) || (data.graphX is number && data.graphX >= -10000 && data.graphX <= 10000))
         && (!('graphY' in data) || (data.graphY is number && data.graphY >= -10000 && data.graphY <= 10000))
         && data.updatedAt is timestamp;
