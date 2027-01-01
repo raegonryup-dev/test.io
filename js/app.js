@@ -1,14 +1,14 @@
 // Main Application Controller for Web TRPG VTT Platform (Dungeon World + D&D Extensible)
 import { loadRuleset, applyCustomJsonOverride, rebuildRulesetIndexes, formatSigned } from './rulesLoader.js';
 import { parseCommand, rollExpression, formatRollBreakdown } from './diceEngine.js';
-import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt4';
+import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt5';
 import { renderCharacterSheet, createDefaultCharacter } from './sheetManager.js';
 import { renderMonsterTracker, calculateArmorDamage } from './monsterTracker.js';
 import { buildSessionMarkdown, buildSessionText, downloadTextFile } from './exporter.js';
 import { createFirebaseAdapter } from './realtimeFirebase.js';
 import { createP2PAdapter } from './realtimeP2P.js';
-import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound } from './soundFx.js?v=vtt4';
-import { enqueueImpactRoll } from './impactOverlay.js?v=vtt4';
+import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound } from './soundFx.js?v=vtt5';
+import { enqueueImpactRoll } from './impactOverlay.js?v=vtt5';
 
 const THEME_KEY = 'vtt_theme_v1';
 const NICK_KEY = 'vtt_nick_v1';
