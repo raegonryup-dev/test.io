@@ -381,6 +381,7 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
     ctx.strokeRect(0, 0, w, h);
 
     // Tokens
+    const nowMs = performance.now();
     const tokens = getVisibleTokens();
     for (const tok of tokens) {
       const tx = tok.id === dragTokenId && dragLocalPos ? dragLocalPos.x : (Number(tok.x) || 0);
@@ -393,6 +394,16 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
 
       ctx.save();
       ctx.translate(tx, ty);
+
+      // Post-cut-in LoL-style Rank-Up Aura behind token
+      const fx = tokenEffects.get(tok.id);
+      if (fx) {
+        if (nowMs - fx.startAt >= fx.duration) {
+          tokenEffects.delete(tok.id);
+        } else {
+          drawTokenRankUpEffect(r, fx, nowMs);
+        }
+      }
 
       // Selection / target indicator ring
       if (isSelected || isTargeted) {
