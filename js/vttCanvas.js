@@ -67,6 +67,7 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
 
   // Drag / pointer tracking
   const activePointers = new Map();
+  const tokenEffects = new Map(); // tokenId -> { startAt, duration, kind, isMonster }
   let dragTokenId = null;
   let dragLocalPos = null; // { x, y }
   let dragOffset = { x: 0, y: 0 };
@@ -82,7 +83,130 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
     requestAnimationFrame(() => {
       rafPending = false;
       render();
+      if (tokenEffects.size > 0 && !destroyed) {
+        scheduleRender();
+      }
     });
+  }
+
+  function easeOutCubic(x) {
+    return 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+  }
+
+  function drawWing(side, unfold, span, primary, glow) {
+    // Stylized geometric rank-up wing (3 stacked razor feathers)
+    ctx.save();
+    ctx.scale(side, 1);
+    const angle = -0.35 + unfold * 0.55;
+    ctx.rotate(angle);
+    ctx.shadowColor = glow;
+    ctx.shadowBlur = 16;
+
+    const feathers = [
+      { ox: 0.72, oy: -0.15, len: 1.55, w: 0.30, rot: -0.42 },
+      { ox: 0.68, oy: 0.08, len: 1.32, w: 0.26, rot: -0.05 },
+      { ox: 0.60, oy: 0.28, len: 1.02, w: 0.22, rot: 0.32 },
+    ];
+    for (const f of feathers) {
+      ctx.save();
+      ctx.translate(span * f.ox, span * f.oy);
+      ctx.rotate(f.rot * unfold);
+      const fl = span * f.len * unfold;
+      const fw = span * f.w * (0.4 + 0.6 * unfold);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(fl * 0.7, -fw);
+      ctx.lineTo(fl, -fw * 0.2);
+      ctx.lineTo(fl * 0.45, fw * 0.65);
+      ctx.closePath();
+      const grad = ctx.createLinearGradient(0, 0, fl, 0);
+      grad.addColorStop(0, primary);
+      grad.addColorStop(1, '#fffdf5');
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  function drawTokenRankUpEffect(r, fx, nowMs) {
+    const t = clamp((nowMs - fx.startAt) / fx.duration, 0, 1);
+    const isCrit = fx.kind === 'critical';
+    const isMon = Boolean(fx.isMonster);
+
+    const primary = isMon ? '#ef4444' : (isCrit ? '#f6cf6b' : '#38bdf8');
+    const accent = isMon ? '#fca5a5' : (isCrit ? '#fff4cc' : '#bae6fd');
+    const glow = isMon ? 'rgba(239, 68, 68, 0.9)' : (isCrit ? 'rgba(246, 207, 107, 0.95)' : 'rgba(56, 189, 248, 0.85)');
+
+    // Phase envelope: unfold (0..0.34), lock-in flash/hold (0.34..0.62), smooth fade/retract (0.62..1.0)
+    const unfold = t < 0.34
+      ? easeOutCubic(t / 0.34)
+      : (t < 0.62 ? 1.0 : Math.max(0, 1 - (t - 0.62) / 0.38));
+    const alpha = t < 0.14
+      ? t / 0.14
+      : (t < 0.66 ? 1.0 : Math.max(0, 1 - (t - 0.66) / 0.34));
+    const crestFlash = t >= 0.32 && t <= 0.56 ? Math.sin(((t - 0.32) / 0.24) * Math.PI) : 0;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    // Expanding radiant light rays behind token
+    const rayCount = isCrit ? 12 : 8;
+    const rayRadius = r * (1.2 + easeOutCubic(Math.min(1, t * 1.4)) * (isCrit ? 1.9 : 1.35));
+    ctx.save();
+    ctx.rotate(t * (isCrit ? 1.5 : 0.8));
+    ctx.strokeStyle = accent;
+    for (let i = 0; i < rayCount; i += 1) {
+      const a = (Math.PI * 2 * i) / rayCount;
+      ctx.beginPath();
+      ctx.lineWidth = (i % 2 === 0 ? 3.2 : 1.8) * (1 - t * 0.65);
+      ctx.moveTo(Math.cos(a) * r * 0.85, Math.sin(a) * r * 0.85);
+      ctx.lineTo(Math.cos(a) * rayRadius, Math.sin(a) * rayRadius);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Unfolding LoL-style wings (prominent on critical & combat)
+    if (isCrit || fx.kind === 'combat') {
+      drawWing(-1, unfold, r * (isCrit ? 1.05 : 0.82), primary, glow);
+      drawWing(1, unfold, r * (isCrit ? 1.05 : 0.82), primary, glow);
+    }
+
+    // Rotating geometric hexagon emblem ring drawing around the token
+    ctx.save();
+    ctx.rotate(-t * 2.2);
+    const hexR = r * (1.18 + 0.32 * unfold);
+    ctx.beginPath();
+    for (let i = 0; i < 6; i += 1) {
+      const a = (Math.PI / 3) * i;
+      const hx = Math.cos(a) * hexR;
+      const hy = Math.sin(a) * hexR;
+      if (i === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = primary;
+    ctx.lineWidth = 2.6 + crestFlash * 2.5;
+    ctx.shadowColor = glow;
+    ctx.shadowBlur = 14 + crestFlash * 18;
+    ctx.stroke();
+    ctx.restore();
+
+    // Shockwave ring burst on lock-in
+    if (crestFlash > 0) {
+      const waveT = clamp((t - 0.32) / 0.34, 0, 1);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * (1.0 + waveT * 2.1), 0, Math.PI * 2);
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = (1 - waveT) * 6;
+      ctx.globalAlpha = alpha * (1 - waveT) * 0.9;
+      ctx.stroke();
+    }
+
+    ctx.restore();
   }
 
   function loadImage(url) {
@@ -556,6 +680,16 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
     },
     getZoom() {
       return zoom;
+    },
+    triggerTokenEffect(tokenId, opts = {}) {
+      if (!tokenId || destroyed) return;
+      tokenEffects.set(tokenId, {
+        startAt: performance.now(),
+        duration: Number(opts.duration) || (opts.kind === 'critical' ? 2100 : 1450),
+        kind: opts.kind || 'critical',
+        isMonster: Boolean(opts.isMonster),
+      });
+      scheduleRender();
     },
     destroy() {
       destroyed = true;

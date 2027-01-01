@@ -7,7 +7,7 @@ import { renderMonsterTracker, calculateArmorDamage } from './monsterTracker.js'
 import { buildSessionMarkdown, buildSessionText, downloadTextFile } from './exporter.js';
 import { createFirebaseAdapter } from './realtimeFirebase.js';
 import { createP2PAdapter } from './realtimeP2P.js';
-import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound } from './soundFx.js';
+import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound } from './soundFx.js';
 import { enqueueImpactRoll } from './impactOverlay.js';
 
 const THEME_KEY = 'vtt_theme_v1';
@@ -1282,18 +1282,26 @@ function resolveRollActor(msg) {
   );
   if (matchedMon) {
     const monTok = (roomState.tokens || []).find((t) => t.kind === 'monster' && t.linkedId === matchedMon.id);
-    return { kind: 'monster', name: matchedMon.name, imageUrl: monTok?.imageUrl || '' };
+    return { kind: 'monster', name: matchedMon.name, imageUrl: monTok?.imageUrl || '', tokenId: monTok?.id || null };
   }
   const matchedChar = (roomState.characters || []).find((c) => c.ownerUid === msg.senderUid);
   if (matchedChar) {
-    const pcTok = (roomState.tokens || []).find((t) => t.kind === 'pc' && t.linkedId === matchedChar.id);
+    const pcTok = (roomState.tokens || []).find((t) => t.kind === 'pc' && t.linkedId === matchedChar.id)
+      || (roomState.tokens || []).find((t) => t.kind === 'pc' && t.ownerUid === msg.senderUid);
     return {
       kind: 'pc',
       name: matchedChar.name || msg.senderName || '모험가',
       imageUrl: matchedChar.imageUrl || pcTok?.imageUrl || '',
+      tokenId: pcTok?.id || null,
     };
   }
-  return { kind: msg.senderRole === 'gm' ? 'gm' : 'pc', name: msg.senderName || '모험가', imageUrl: '' };
+  const fallbackTok = (roomState.tokens || []).find((t) => t.ownerUid === msg.senderUid);
+  return {
+    kind: msg.senderRole === 'gm' ? 'gm' : 'pc',
+    name: msg.senderName || '모험가',
+    imageUrl: fallbackTok?.imageUrl || '',
+    tokenId: fallbackTok?.id || null,
+  };
 }
 
 function processIncomingMessageEffects(messages = []) {
@@ -1312,7 +1320,16 @@ function processIncomingMessageEffects(messages = []) {
     seenMessageIds.add(m.id);
     if (m.type === 'roll' || m.type === 'move') {
       if (impactOn) {
-        enqueueImpactRoll(m, resolveRollActor(m));
+        enqueueImpactRoll(m, resolveRollActor(m), {
+          onComplete({ tokenId, isCrit, isCombat, isMonster }) {
+            if (!tokenId) return;
+            if (isCrit || isCombat || outcomeOk(m)) {
+              const kind = isCrit ? 'critical' : (isCombat ? 'combat' : 'success');
+              vttCanvas?.triggerTokenEffect(tokenId, { kind, isMonster });
+              playTokenAscendSound(isMonster);
+            }
+          },
+        });
       } else {
         playMessageRollSound(m);
       }
@@ -1320,6 +1337,10 @@ function processIncomingMessageEffects(messages = []) {
       playMessageRollSound(m);
     }
   }
+}
+
+function outcomeOk(msg) {
+  return msg?.payload?.dwOutcome?.tier === 'success';
 }
 
 function onRoomUpdate(nextState) {
