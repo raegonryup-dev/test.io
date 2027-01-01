@@ -144,33 +144,93 @@ function subscribeLobbyAndRankings() {
   });
 }
 
-function bindLoginBtn() {
-  document.getElementById('onLoginBtn')?.addEventListener('click', () =>
-    signInWithPopup(auth, provider).catch(err => alert('로그인 실패: ' + err.message))
-  );
+function setAuthHint(msg, isError = false) {
+  const hint = document.getElementById('onAuthHint');
+  if (!hint) return;
+  hint.textContent = msg;
+  hint.style.color = isError ? '#ff8e87' : '';
 }
-bindLoginBtn();
+
+async function handleGoogleLogin(useRedirect = false) {
+  const btn = document.getElementById('onLoginBtn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '로그인 중...';
+  }
+  setAuthHint('Google 로그인 창을 여는 중입니다...');
+
+  try {
+    if (useRedirect) {
+      await signInWithRedirect(auth, provider);
+      return;
+    }
+    await signInWithPopup(auth, provider);
+    setAuthHint('로그인 완료! 방을 만들거나 대기방에 참가하세요.');
+  } catch (err) {
+    const code = err?.code || '';
+    if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+      setAuthHint('팝업이 차단되어 리다이렉트 방식으로 전환합니다...');
+      try {
+        await signInWithRedirect(auth, provider);
+        return;
+      } catch (rErr) {
+        setAuthHint(`로그인 실패: ${rErr?.message || rErr}`, true);
+      }
+    } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      setAuthHint('로그인 창이 닫혔습니다. 다시 시도해 주세요.', true);
+    } else if (code === 'auth/unauthorized-domain') {
+      setAuthHint('승인되지 않은 도메인입니다. 잠시 후 새로고침하거나 관리자에게 문의하세요.', true);
+    } else {
+      setAuthHint(`로그인 실패 (${code || 'error'}): ${err?.message || err}`, true);
+    }
+  } finally {
+    if (btn && !currentUser) {
+      btn.disabled = false;
+      btn.textContent = 'Google 로그인';
+    }
+  }
+}
+
+// Handle redirect login result on page return
+getRedirectResult(auth).catch((err) => {
+  if (err && err.code) {
+    setAuthHint(`리다이렉트 로그인 오류 (${err.code}): ${err.message}`, true);
+  }
+});
+
+// Delegated listener so #onLoginBtn / #onRedirectLoginBtn / #onLogoutBtn always work even after re-render
+document.addEventListener('click', (e) => {
+  const target = e.target.closest('button');
+  if (!target) return;
+  if (target.id === 'onLoginBtn') {
+    e.preventDefault();
+    handleGoogleLogin(false);
+  } else if (target.id === 'onRedirectLoginBtn') {
+    e.preventDefault();
+    handleGoogleLogin(true);
+  } else if (target.id === 'onLogoutBtn') {
+    e.preventDefault();
+    signOut(auth);
+  }
+});
 
 onAuthStateChanged(auth, (user) => {
   currentUser = user;
   const authArea = document.getElementById('onAuthArea');
-  const hint = document.getElementById('onAuthHint');
   const lobby = document.getElementById('onLobbyWrap');
   const roomWrap = document.getElementById('onRoomWrap');
 
   if (user) {
     authArea.innerHTML = `<span class="muted" style="font-weight:700;">${esc(user.displayName || user.email)}</span>
       <button class="btn btn-sm" id="onLogoutBtn">로그아웃</button>`;
-    document.getElementById('onLogoutBtn').addEventListener('click', () => signOut(auth));
-    hint.textContent = '로그인 완료! 방을 만들거나 대기방에 참가하면 동일한 PokeRogue 연출로 실시간 대전이 시작됩니다.';
+    setAuthHint('로그인 완료! 방을 만들거나 대기방에 참가하면 동일한 PokeRogue 연출로 실시간 대전이 시작됩니다.');
     lobby.style.display = activeRoomId ? 'none' : 'block';
     roomWrap.style.display = activeRoomId ? 'block' : 'none';
     syncOnlineMonSelect();
     subscribeLobbyAndRankings();
   } else {
-    authArea.innerHTML = `<button class="btn btn-sm btn-primary" id="onLoginBtn">Google 로그인</button>`;
-    bindLoginBtn();
-    hint.textContent = '실시간 방 만들기, 대기방 참가, 랭킹 기록을 사용하려면 Google 로그인을 해 주세요.';
+    authArea.innerHTML = `<button class="btn btn-sm btn-primary" id="onLoginBtn">Google 로그인</button>
+      <button class="btn btn-sm" id="onRedirectLoginBtn" title="팝업이 안 열릴 때 사용">리다이렉트</button>`;
     lobby.style.display = 'none';
     roomWrap.style.display = 'none';
     if (unsubLobby) { unsubLobby(); unsubLobby = null; }
