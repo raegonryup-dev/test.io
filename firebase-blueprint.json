@@ -1,0 +1,211 @@
+{
+  "entities": {
+    "Session": {
+      "title": "VTT Session",
+      "description": "Top-level TRPG session room metadata with high-entropy ID, open/archive flags, and member access list.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 24, "pattern": "^DW-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$" },
+        "title": { "type": "string", "maxLength": 80 },
+        "ruleset": { "type": "string", "enum": ["dungeon_world", "dnd5e", "free"] },
+        "gmUid": { "type": "string", "maxLength": 128 },
+        "memberIds": { "type": "array", "description": "Unique UID list of session members (max 40)" },
+        "isOpen": { "type": "boolean", "description": "Whether new players may self-join via the invite link" },
+        "archived": { "type": "boolean", "description": "Soft-archive flag (client session deletion disabled)" },
+        "activeMapId": { "type": "string", "maxLength": 140, "pattern": "^[A-Za-z0-9_-]{1,140}$" },
+        "createdAt": { "type": "timestamp" },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "required": ["code", "title", "ruleset", "gmUid", "memberIds", "isOpen", "archived", "activeMapId", "createdAt", "updatedAt"]
+    },
+    "BanEntry": {
+      "title": "Session Ban Entry",
+      "description": "GM-managed ban record preventing kicked users from reading or re-joining a session.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "timestamp" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "Member": {
+      "title": "Session Member",
+      "description": "Participant display info and session role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "nickname": { "type": "string", "maxLength": 32 },
+        "role": { "type": "string", "enum": ["gm", "player"] },
+        "joinedAt": { "type": "timestamp" }
+      },
+      "required": ["uid", "nickname", "role", "joinedAt"]
+    },
+    "MapScene": {
+      "title": "VTT Map Scene",
+      "description": "Background map image and grid settings controlled by GM.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 80 },
+        "imageUrl": { "type": "string", "maxLength": 500000 },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "gridEnabled": { "type": "boolean" },
+        "gridSize": { "type": "integer" },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "required": ["name", "imageUrl", "width", "height", "gridEnabled", "gridSize", "updatedAt"]
+    },
+    "Token": {
+      "title": "VTT Token",
+      "description": "Interactive map token for PCs, NPCs, and monsters.",
+      "type": "object",
+      "properties": {
+        "mapId": { "type": "string", "maxLength": 140, "pattern": "^[A-Za-z0-9_-]{1,140}$" },
+        "kind": { "type": "string", "enum": ["pc", "npc", "monster"] },
+        "name": { "type": "string", "maxLength": 40 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "linkedId": { "type": "string", "maxLength": 140 },
+        "imageUrl": { "type": "string", "maxLength": 180000 },
+        "color": { "type": "string", "maxLength": 9 },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "size": { "type": "number" },
+        "hp": { "type": "integer" },
+        "maxHp": { "type": "integer" },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "required": ["mapId", "kind", "name", "ownerUid", "linkedId", "imageUrl", "color", "x", "y", "size", "hp", "maxHp", "updatedAt"]
+    },
+    "Character": {
+      "title": "Character Sheet",
+      "description": "Dungeon World character sheet owned by a player or managed by GM.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 40 },
+        "classId": { "type": "string", "maxLength": 40 },
+        "className": { "type": "string", "maxLength": 60 },
+        "level": { "type": "integer" },
+        "xp": { "type": "integer" },
+        "alignment": { "type": "string", "maxLength": 40 },
+        "race": { "type": "string", "maxLength": 40 },
+        "imageUrl": { "type": "string", "maxLength": 180000 },
+        "hp": { "type": "integer" },
+        "maxHp": { "type": "integer" },
+        "armor": { "type": "integer" },
+        "armorManualOverride": { "type": ["integer", "null"] },
+        "damageDie": { "type": "string", "maxLength": 20 },
+        "baseLoad": { "type": "integer" },
+        "maxLoad": { "type": "integer" },
+        "stats": { "type": "object" },
+        "moves": {
+          "type": "array",
+          "maxItems": 10,
+          "description": "Bounded list of character moves (max 10)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "maxLength": 60 },
+              "name": { "type": "string", "maxLength": 80 },
+              "stat": { "type": "string", "maxLength": 10 },
+              "trigger": { "type": "string", "maxLength": 240 },
+              "description": { "type": "string", "maxLength": 400 },
+              "outcomes": {
+                "type": "object",
+                "properties": {
+                  "success_10": { "type": "string", "maxLength": 400 },
+                  "partial_7_9": { "type": "string", "maxLength": 400 },
+                  "miss_6": { "type": "string", "maxLength": 400 }
+                },
+                "required": ["success_10", "partial_7_9", "miss_6"]
+              }
+            },
+            "required": ["id", "name", "stat", "trigger", "description", "outcomes"]
+          }
+        },
+        "inventory": {
+          "type": "array",
+          "maxItems": 12,
+          "description": "Bounded list of inventory items (max 12, tags max 4)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "maxLength": 60 },
+              "name": { "type": "string", "maxLength": 80 },
+              "weight": { "type": "integer" },
+              "tags": {
+                "type": "string",
+                "maxLength": 120,
+                "description": "Comma-separated item tags (max 120 chars)"
+              },
+              "armor_bonus": { "type": "integer" },
+              "damage_bonus": { "type": "integer" },
+              "equipped": { "type": "boolean" }
+            },
+            "required": ["id", "name", "weight", "tags", "armor_bonus", "damage_bonus", "equipped"]
+          }
+        },
+        "bonds": { "type": "string", "maxLength": 2000 },
+        "notes": { "type": "string", "maxLength": 5000 },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "required": ["ownerUid", "name", "classId", "className", "level", "xp", "alignment", "race", "imageUrl", "hp", "maxHp", "armor", "armorManualOverride", "damageDie", "baseLoad", "maxLoad", "stats", "moves", "inventory", "bonds", "notes", "updatedAt"]
+    },
+    "Monster": {
+      "title": "Active Monster",
+      "description": "Scene monster tracked by GM with combat HP/armor synchronization.",
+      "type": "object",
+      "properties": {
+        "codexId": { "type": "string", "maxLength": 60 },
+        "name": { "type": "string", "maxLength": 60 },
+        "hp": { "type": "integer" },
+        "maxHp": { "type": "integer" },
+        "armor": { "type": "integer" },
+        "damageDie": { "type": "string", "maxLength": 20 },
+        "tags": {
+          "type": "array",
+          "maxItems": 12,
+          "description": "Monster tags (max 12, each max 30 chars)",
+          "items": { "type": "string", "maxLength": 30 }
+        },
+        "instinct": { "type": "string", "maxLength": 200 },
+        "moves": {
+          "type": "array",
+          "maxItems": 10,
+          "description": "Monster moves (max 10, each max 200 chars)",
+          "items": { "type": "string", "maxLength": 200 }
+        },
+        "description": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "timestamp" }
+      },
+      "required": ["codexId", "name", "hp", "maxHp", "armor", "damageDie", "tags", "instinct", "moves", "description", "updatedAt"]
+    },
+    "Message": {
+      "title": "Session Log Message",
+      "description": "Strictly immutable chat, dice roll, move card, join event, or combat damage log entry.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 40 },
+        "senderRole": { "type": "string", "enum": ["gm", "player"] },
+        "type": { "type": "string", "enum": ["chat", "roll", "move", "damage", "join", "system"] },
+        "text": { "type": "string", "maxLength": 2000 },
+        "isSecret": { "type": "boolean" },
+        "payload": { "type": "object" },
+        "createdAt": { "type": "timestamp" }
+      },
+      "required": ["senderUid", "senderName", "senderRole", "type", "text", "isSecret", "payload", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/sessions/{sessionId}": { "schema": "Session", "description": "TRPG session rooms" },
+    "/sessions/{sessionId}/bans/{uid}": { "schema": "BanEntry", "description": "GM-managed session bans" },
+    "/sessions/{sessionId}/members/{uid}": { "schema": "Member", "description": "Session participants" },
+    "/sessions/{sessionId}/maps/{mapId}": { "schema": "MapScene", "description": "Map scenes and grid settings" },
+    "/sessions/{sessionId}/tokens/{tokenId}": { "schema": "Token", "description": "Map tokens" },
+    "/sessions/{sessionId}/characters/{charId}": { "schema": "Character", "description": "Character sheets" },
+    "/sessions/{sessionId}/monsters/{monsterId}": { "schema": "Monster", "description": "Active scene monsters" },
+    "/sessions/{sessionId}/messages/{msgId}": { "schema": "Message", "description": "Public strictly immutable chat and roll logs" },
+    "/sessions/{sessionId}/gm_messages/{msgId}": { "schema": "Message", "description": "Secret strictly immutable GM-and-sender-only roll logs" }
+  }
+}

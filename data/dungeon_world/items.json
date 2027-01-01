@@ -1,0 +1,66 @@
+[
+  {
+    "id": "longsword",
+    "name": "장검 (Longsword)",
+    "weight": 2,
+    "tags": ["근접"],
+    "armor_bonus": 0,
+    "damage_bonus": 1
+  },
+  {
+    "id": "dagger",
+    "name": "비수 (Dagger)",
+    "weight": 1,
+    "tags": ["손길이", "관통 1"],
+    "armor_bonus": 0,
+    "damage_bonus": 0
+  },
+  {
+    "id": "staff",
+    "name": "마법 지팡이 (Staff)",
+    "weight": 1,
+    "tags": ["근접", "양손"],
+    "armor_bonus": 0,
+    "damage_bonus": 0
+  },
+  {
+    "id": "chainmail",
+    "name": "사슬갑옷 (Chainmail)",
+    "weight": 1,
+    "tags": ["착용"],
+    "armor_bonus": 1,
+    "damage_bonus": 0
+  },
+  {
+    "id": "leather_armor",
+    "name": "가죽갑옷 (Leather Armor)",
+    "weight": 1,
+    "tags": ["착용"],
+    "armor_bonus": 1,
+    "damage_bonus": 0
+  },
+  {
+    "id": "shield",
+    "name": "방패 (Shield)",
+    "weight": 2,
+    "tags": ["착용"],
+    "armor_bonus": 1,
+    "damage_bonus": 0
+  },
+  {
+    "id": "adventuring_gear",
+    "name": "모험가 도구 (5회)",
+    "weight": 1,
+    "tags": ["5회 사용"],
+    "armor_bonus": 0,
+    "damage_bonus": 0
+  },
+  {
+    "id": "healing_potion",
+    "name": "치유 물약",
+    "weight": 0,
+    "tags": ["소모품", "HP +10"],
+    "armor_bonus": 0,
+    "damage_bonus": 0
+  }
+]

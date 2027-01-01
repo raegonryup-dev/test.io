@@ -1,23 +1,681 @@
 rules_version = '2';
+
+// Assumed Data Model (TRPG VTT - Dungeon World / D&D Extensible):
+// - /sessions/{sessionId} (ID: DW-XXXX-XXXX-XXXX-XXXX, 80-bit CSPRNG entropy):
+//   code (matches sessionId), title (1..80), ruleset ('dungeon_world'|'dnd5e'|'free'),
+//   gmUid (immutable), memberIds (unique list<string>, size 1..40),
+//   isOpen (bool), archived (bool), activeMapId (^[A-Za-z0-9_-]{1,80}$), createdAt/updatedAt (== request.time).
+// - /sessions/{sessionId}/bans/{uid}: uid (immutable), createdAt (== request.time). GM-only list/write.
+// - /sessions/{sessionId}/members/{uid}: uid (immutable), nickname (1..32, non-system for players),
+//   role ('gm'|'player', immutable), joinedAt (== request.time).
+// - /sessions/{sessionId}/maps/{mapId}: name (1..80), imageUrl (https:// or safe raster base64 <=500000),
+//   width (int 400..4000), height (int 300..4000), gridEnabled (bool), gridSize (int 24..160), updatedAt (== request.time).
+// - /sessions/{sessionId}/tokens/{tokenId}: mapId (^[A-Za-z0-9_-]{1,80}$, exists in maps on create),
+//   kind ('pc'|'npc'|'monster', immutable), name (1..40), ownerUid (immutable), linkedId (empty or safe ID),
+//   imageUrl (https:// or safe raster base64 <=180000), color (hex), x/y (number), size (0.7..3),
+//   hp/maxHp (int, hp<=maxHp), updatedAt (== request.time).
+// - /sessions/{sessionId}/characters/{charId}: ownerUid (immutable; non-GM char_* must match own uid),
+//   name, classId/className, level/xp/hp/maxHp/armor/baseLoad/maxLoad (int), armorManualOverride (null|int),
+//   damageDie, stats (exact keys STR,DEX,CON,INT,WIS,CHA ints 1..24), moves (list<=10, validated move maps; create/dual-list write <=5), inventory (list<=12, validated item maps with comma-joined tags string <=120; create/dual-list write <=8), bonds/notes, updatedAt (== request.time).
+// - /sessions/{sessionId}/monsters/{monsterId}: codexId, name, hp/maxHp/armor (int, hp<=maxHp), damageDie,
+//   tags (list<=12), instinct, moves (list<=10), description, updatedAt (== request.time). GM-only writes.
+// - /sessions/{sessionId}/messages/{msgId}: senderUid (==auth.uid), senderName (non-system for players),
+//   senderRole ('gm'|'player' matching session GM), type ('chat'|'roll'|'move'|'damage'|'join'|'system'; 'system' GM only, 'join' deterministic join_<uid> first-join batch with exact text only for players),
+//   text (<=2000), isSecret (false), payload (strictly validated nested keys coupled to message type; dwOutcome coupled to integer total; targetId allowed on 'damage' proposals), createdAt (== request.time).
+//   Strictly immutable (update=false, delete=false).
+// - /sessions/{sessionId}/gm_messages/{msgId}: same with isSecret (true), players disallowed 'system'/'join'. Readable only by GM or sender. Strictly immutable.
+//
+// Prototype Trade-offs:
+// - Client-only serverless TRPG VTT: collaborative players roll dice and submit damage proposals directly in Firestore chat (no Cloud Functions backend); monsters and monster tokens are strictly GM-only so players cannot unilaterally alter monster HP and GM confirms damage proposals in 1 click.
+// - External https:// image URLs are allowed (rendered with referrerPolicy="no-referrer"). Firebase Storage migration, App Check, and per-user rate limits are deferred post-prototype.
+//
+// Access Matrix:
+// - sessions: get=member OR (isOpen & !archived & !banned); list=memberIds contains auth.uid;
+//   create=GM with high-entropy ID==code, memberIds==[uid], archived==false;
+//   update=GM (cannot remove self or force-add strangers) OR peer self-join (isOpen & !archived & !banned) OR peer self-leave;
+//   delete=false (prevents orphaned subcollection inheritance; use archived=true / isOpen=false).
+// - bans: get=GM or self; list/create/update/delete=GM only.
+// - members/maps/tokens/characters/monsters/messages/gm_messages: writes require isSessionActive (member & !archived), except peer self-delete of own member doc paired with removal from memberIds.
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /rooms/{roomId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null
-                    && request.resource.data.hostUid == request.auth.uid
-                    && request.resource.data.status == 'waiting';
-      allow update: if request.auth != null && (
-                      resource.data.hostUid == request.auth.uid
-                      || resource.data.guestUid == request.auth.uid
-                      || (resource.data.status == 'waiting' && request.resource.data.guestUid == request.auth.uid)
-                    );
-      allow delete: if request.auth != null && resource.data.hostUid == request.auth.uid;
+    function isAuthenticated() {
+      return request.auth != null;
     }
 
-    match /rankings/{uid} {
-      allow read: if request.auth != null;
-      allow create, update: if request.auth != null && request.auth.uid == uid;
+    function sessionPath(sessionId) {
+      return /databases/$(database)/documents/sessions/$(sessionId);
+    }
+
+    function banPath(sessionId, uid) {
+      return /databases/$(database)/documents/sessions/$(sessionId)/bans/$(uid);
+    }
+
+    function memberPath(sessionId, uid) {
+      return /databases/$(database)/documents/sessions/$(sessionId)/members/$(uid);
+    }
+
+    function isBanned(sessionId, uid) {
+      return exists(banPath(sessionId, uid));
+    }
+
+    function isSessionGM(sessionId) {
+      return isAuthenticated()
+        && exists(sessionPath(sessionId))
+        && get(sessionPath(sessionId)).data.gmUid == request.auth.uid;
+    }
+
+    function isSessionMember(sessionId) {
+      return isAuthenticated()
+        && exists(sessionPath(sessionId))
+        && request.auth.uid in get(sessionPath(sessionId)).data.memberIds
+        && !isBanned(sessionId, request.auth.uid);
+    }
+
+    function isSessionActive(sessionId) {
+      return isSessionMember(sessionId)
+        && get(sessionPath(sessionId)).data.archived == false;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidSessionId(id) {
+      return id is string && id.matches('^DW-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$');
+    }
+
+    function isSafeDocId(id) {
+      return id is string && id.matches('^[A-Za-z0-9_-]{1,140}$');
+    }
+
+    function isValidImageUrl(url, maxLen) {
+      return url is string && url.size() <= maxLen && (
+        url == ''
+        || url.matches('^https://([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?[.])+[A-Za-z]{2,24}(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?([/?#][^\\s"\'<>]*)?$')
+        || url.matches('^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$')
+      );
+    }
+
+    function isValidColor(c) {
+      return c is string && c.matches('^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$');
+    }
+
+    function isValidDieExpr(expr) {
+      return expr is string && expr.size() >= 2 && expr.size() <= 20
+        && expr.matches('^([1-9]|[1-4][0-9]|50)?[dD]([1-9][0-9]{0,2}|1000)([kK][hHlL]([1-9]|[1-4][0-9]|50))?([+-][0-9]{1,4}){0,4}$');
+    }
+
+    function isNotSystemName(name) {
+      return name is string
+        && name.size() >= 1
+        && name.size() <= 40
+        && name.matches('.*\\S.*')
+        && !name.matches('(?s).*[\\x{0000}-\\x{001F}\\x{007F}\\x{00A0}\\x{00AD}\\x{034F}\\x{115F}-\\x{1160}\\x{180E}\\x{2000}-\\x{200F}\\x{2028}-\\x{202F}\\x{205F}\\x{2060}-\\x{206F}\\x{2800}\\x{3000}\\x{3164}\\x{FFA0}\\x{FEFF}].*')
+        && !name.matches('(?is)^[\\s\\[\\(\\{<【「『*#@!|/._-]*(시스템|system|gm|admin|운영자|관리자)([\\s:._\\]\\)\\}>】」』*#@!|/0-9-].*|$)');
+    }
+
+    function isStrItemOk(arr, i, maxLen) {
+      return arr.size() <= i || (arr[i] is string && arr[i].size() <= maxLen);
+    }
+
+    function isValidTagsList(arr) {
+      return arr is list && arr.size() <= 12
+        && isStrItemOk(arr, 0, 30) && isStrItemOk(arr, 1, 30) && isStrItemOk(arr, 2, 30) && isStrItemOk(arr, 3, 30)
+        && isStrItemOk(arr, 4, 30) && isStrItemOk(arr, 5, 30) && isStrItemOk(arr, 6, 30) && isStrItemOk(arr, 7, 30)
+        && isStrItemOk(arr, 8, 30) && isStrItemOk(arr, 9, 30) && isStrItemOk(arr, 10, 30) && isStrItemOk(arr, 11, 30);
+    }
+
+    function isValidMonsterMovesList(arr) {
+      return arr is list && arr.size() <= 10
+        && isStrItemOk(arr, 0, 200) && isStrItemOk(arr, 1, 200) && isStrItemOk(arr, 2, 200) && isStrItemOk(arr, 3, 200)
+        && isStrItemOk(arr, 4, 200) && isStrItemOk(arr, 5, 200) && isStrItemOk(arr, 6, 200) && isStrItemOk(arr, 7, 200)
+        && isStrItemOk(arr, 8, 200) && isStrItemOk(arr, 9, 200);
+    }
+
+    function isValidMoveOutcomes(o) {
+      return o is map
+        && o.size() == 3
+        && o.keys().hasOnly(['success_10', 'partial_7_9', 'miss_6'])
+        && o.success_10 is string && o.success_10.size() <= 400
+        && o.partial_7_9 is string && o.partial_7_9.size() <= 400
+        && o.miss_6 is string && o.miss_6.size() <= 400;
+    }
+
+    function isValidMoveItem(m) {
+      return m is map
+        && m.size() == 6
+        && m.keys().hasOnly(['id', 'name', 'stat', 'trigger', 'description', 'outcomes'])
+        && m.id is string && m.id.size() <= 60
+        && m.name is string && m.name.size() <= 80
+        && m.stat is string && m.stat.size() <= 10
+        && m.trigger is string && m.trigger.size() <= 240
+        && m.description is string && m.description.size() <= 400
+        && isValidMoveOutcomes(m.outcomes);
+    }
+
+    function isMoveItemOk(arr, i) {
+      return arr.size() <= i || isValidMoveItem(arr[i]);
+    }
+
+    function isValidCharMoves(arr) {
+      return arr is list && arr.size() <= 10
+        && isMoveItemOk(arr, 0) && isMoveItemOk(arr, 1) && isMoveItemOk(arr, 2) && isMoveItemOk(arr, 3) && isMoveItemOk(arr, 4)
+        && isMoveItemOk(arr, 5) && isMoveItemOk(arr, 6) && isMoveItemOk(arr, 7) && isMoveItemOk(arr, 8) && isMoveItemOk(arr, 9);
+    }
+
+    function isValidInvItem(it) {
+      return it is map
+        && it.size() == 7
+        && it.keys().hasOnly(['id', 'name', 'weight', 'tags', 'armor_bonus', 'damage_bonus', 'equipped'])
+        && it.id is string && it.id.size() <= 60
+        && it.name is string && it.name.size() <= 80
+        && it.weight is int && it.weight >= 0 && it.weight <= 50
+        && it.tags is string && it.tags.size() <= 120
+        && it.armor_bonus is int && it.armor_bonus >= 0 && it.armor_bonus <= 20
+        && it.damage_bonus is int && it.damage_bonus >= 0 && it.damage_bonus <= 20
+        && it.equipped is bool;
+    }
+
+    function isInvItemOk(arr, i) {
+      return arr.size() <= i || isValidInvItem(arr[i]);
+    }
+
+    function isValidCharInventory(arr) {
+      return arr is list && arr.size() <= 12
+        && isInvItemOk(arr, 0) && isInvItemOk(arr, 1) && isInvItemOk(arr, 2) && isInvItemOk(arr, 3)
+        && isInvItemOk(arr, 4) && isInvItemOk(arr, 5) && isInvItemOk(arr, 6) && isInvItemOk(arr, 7)
+        && isInvItemOk(arr, 8) && isInvItemOk(arr, 9) && isInvItemOk(arr, 10) && isInvItemOk(arr, 11);
+    }
+
+    function matchesMemberNickname(sessionId, uid, name) {
+      return exists(memberPath(sessionId, uid))
+        && get(memberPath(sessionId, uid)).data.nickname == name;
+    }
+
+    function isValidStatsMap(stats) {
+      return stats is map
+        && stats.size() == 6
+        && stats.keys().hasAll(['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA'])
+        && stats.keys().hasOnly(['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA'])
+        && stats.STR is int && stats.STR >= 1 && stats.STR <= 24
+        && stats.DEX is int && stats.DEX >= 1 && stats.DEX <= 24
+        && stats.CON is int && stats.CON >= 1 && stats.CON <= 24
+        && stats.INT is int && stats.INT >= 1 && stats.INT <= 24
+        && stats.WIS is int && stats.WIS >= 1 && stats.WIS <= 24
+        && stats.CHA is int && stats.CHA >= 1 && stats.CHA <= 24;
+    }
+
+    function isValidDwOutcome(dw) {
+      return dw is map
+        && dw.keys().hasAll(['tier', 'label', 'xpHint'])
+        && dw.keys().hasOnly(['tier', 'label', 'xpHint'])
+        && dw.tier in ['success', 'partial', 'miss']
+        && dw.label is string && dw.label.size() >= 1 && dw.label.size() <= 40
+        && dw.xpHint is bool;
+    }
+
+    function isValidDamageCalc(calc) {
+      return calc is map
+        && calc.keys().hasOnly([
+          'rawDamage', 'armor', 'piercing', 'ignoreArmor',
+          'effectiveArmor', 'finalDamage', 'prevHp', 'nextHp', 'maxHp'
+        ])
+        && calc.keys().hasAll([
+          'rawDamage', 'armor', 'piercing', 'ignoreArmor',
+          'effectiveArmor', 'finalDamage', 'prevHp', 'nextHp', 'maxHp'
+        ])
+        && calc.rawDamage is int && calc.rawDamage >= 0 && calc.rawDamage <= 9999
+        && calc.armor is int && calc.armor >= 0 && calc.armor <= 100
+        && calc.piercing is int && calc.piercing >= 0 && calc.piercing <= 100
+        && calc.ignoreArmor is bool
+        && calc.effectiveArmor is int && calc.effectiveArmor >= 0 && calc.effectiveArmor <= 100
+        && calc.finalDamage is int && calc.finalDamage >= 0 && calc.finalDamage <= 9999
+        && calc.maxHp is int && calc.maxHp >= 1 && calc.maxHp <= 9999
+        && calc.prevHp is int && calc.prevHp >= 0 && calc.prevHp <= calc.maxHp
+        && calc.nextHp is int && calc.nextHp >= 0 && calc.nextHp <= calc.maxHp
+        && (
+          (calc.ignoreArmor == true && calc.effectiveArmor == 0)
+          || (calc.ignoreArmor == false && calc.armor > calc.piercing && calc.effectiveArmor == calc.armor - calc.piercing)
+          || (calc.ignoreArmor == false && calc.armor <= calc.piercing && calc.effectiveArmor == 0)
+        )
+        && (
+          (calc.rawDamage > calc.effectiveArmor && calc.finalDamage == calc.rawDamage - calc.effectiveArmor)
+          || (calc.rawDamage <= calc.effectiveArmor && calc.finalDamage == 0)
+        )
+        && (
+          (calc.prevHp > calc.finalDamage && calc.nextHp == calc.prevHp - calc.finalDamage)
+          || (calc.prevHp <= calc.finalDamage && calc.nextHp == 0)
+        );
+    }
+
+    function isValidMessagePayload(payload) {
+      return payload is map
+        && payload.size() <= 11
+        && payload.keys().hasOnly([
+          'expression', 'total', 'breakdown', 'label',
+          'moveName', 'statKey', 'dwOutcome', 'd20Tag', 'outcomeText', 'calc', 'targetId'
+        ])
+        && (!('expression' in payload) || (payload.expression is string && payload.expression.size() <= 60))
+        && (!('total' in payload) || (payload.total is number && payload.total >= -100000 && payload.total <= 100000))
+        && (!('breakdown' in payload) || (payload.breakdown is string && payload.breakdown.size() <= 300))
+        && (!('label' in payload) || (payload.label is string && payload.label.size() <= 100))
+        && (!('moveName' in payload) || (payload.moveName is string && payload.moveName.size() <= 80))
+        && (!('statKey' in payload) || (payload.statKey is string && payload.statKey.size() <= 12))
+        && (!('d20Tag' in payload) || payload.d20Tag == null || payload.d20Tag in ['nat20', 'nat1'])
+        && (!('outcomeText' in payload) || (payload.outcomeText is string && payload.outcomeText.size() <= 600))
+        && (!('targetId' in payload) || payload.targetId == '' || isSafeDocId(payload.targetId))
+        && (
+          !('dwOutcome' in payload)
+          || payload.dwOutcome == null
+          || (
+            isValidDwOutcome(payload.dwOutcome)
+            && 'total' in payload
+            && payload.total is int
+            && (
+              (payload.dwOutcome.tier == 'success' && payload.total >= 10 && payload.dwOutcome.xpHint == false)
+              || (payload.dwOutcome.tier == 'partial' && payload.total >= 7 && payload.total <= 9 && payload.dwOutcome.xpHint == false)
+              || (payload.dwOutcome.tier == 'miss' && payload.total <= 6 && payload.dwOutcome.xpHint == true)
+            )
+          )
+        )
+        && (!('calc' in payload) || payload.calc == null || isValidDamageCalc(payload.calc));
+    }
+
+    function isValidSession(data) {
+      return hasRequiredFields(['code', 'title', 'ruleset', 'gmUid', 'memberIds', 'isOpen', 'archived', 'activeMapId', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['code', 'title', 'ruleset', 'gmUid', 'memberIds', 'isOpen', 'archived', 'activeMapId', 'createdAt', 'updatedAt'])
+        && isValidSessionId(data.code)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.ruleset in ['dungeon_world', 'dnd5e', 'free']
+        && data.gmUid is string && data.gmUid.size() >= 1 && data.gmUid.size() <= 128
+        && data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 40
+        && data.memberIds.size() == data.memberIds.toSet().size()
+        && data.isOpen is bool
+        && data.archived is bool
+        && isSafeDocId(data.activeMapId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBan(data) {
+      return hasRequiredFields(['uid', 'createdAt'])
+        && hasOnlyAllowedFields(['uid', 'createdAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return hasRequiredFields(['uid', 'nickname', 'role', 'joinedAt'])
+        && hasOnlyAllowedFields(['uid', 'nickname', 'role', 'joinedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 32
+        && data.role in ['gm', 'player']
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidMap(data) {
+      return hasRequiredFields(['name', 'imageUrl', 'width', 'height', 'gridEnabled', 'gridSize', 'updatedAt'])
+        && hasOnlyAllowedFields(['name', 'imageUrl', 'width', 'height', 'gridEnabled', 'gridSize', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && isValidImageUrl(data.imageUrl, 500000)
+        && data.width is int && data.width >= 400 && data.width <= 4000
+        && data.height is int && data.height >= 300 && data.height <= 4000
+        && data.gridEnabled is bool
+        && data.gridSize is int && data.gridSize >= 24 && data.gridSize <= 160
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidToken(data) {
+      return hasRequiredFields(['mapId', 'kind', 'name', 'ownerUid', 'linkedId', 'imageUrl', 'color', 'x', 'y', 'size', 'hp', 'maxHp', 'updatedAt'])
+        && hasOnlyAllowedFields(['mapId', 'kind', 'name', 'ownerUid', 'linkedId', 'imageUrl', 'color', 'x', 'y', 'size', 'hp', 'maxHp', 'updatedAt'])
+        && isSafeDocId(data.mapId)
+        && data.kind in ['pc', 'npc', 'monster']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && (data.linkedId == '' || isSafeDocId(data.linkedId))
+        && isValidImageUrl(data.imageUrl, 180000)
+        && isValidColor(data.color)
+        && data.x is number && data.x >= -1000 && data.x <= 5000
+        && data.y is number && data.y >= -1000 && data.y <= 5000
+        && data.size is number && data.size >= 0.7 && data.size <= 3
+        && data.hp is int && data.hp >= 0 && data.hp <= 9999
+        && data.maxHp is int && data.maxHp >= 0 && data.maxHp <= 9999
+        && (data.kind != 'pc' || data.maxHp <= 999)
+        && data.hp <= data.maxHp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCharacter(data) {
+      return hasRequiredFields(['ownerUid', 'name', 'classId', 'className', 'level', 'xp', 'alignment', 'race', 'imageUrl', 'hp', 'maxHp', 'armor', 'armorManualOverride', 'damageDie', 'baseLoad', 'maxLoad', 'stats', 'moves', 'inventory', 'bonds', 'notes', 'updatedAt'])
+        && hasOnlyAllowedFields(['ownerUid', 'name', 'classId', 'className', 'level', 'xp', 'alignment', 'race', 'imageUrl', 'hp', 'maxHp', 'armor', 'armorManualOverride', 'damageDie', 'baseLoad', 'maxLoad', 'stats', 'moves', 'inventory', 'bonds', 'notes', 'updatedAt'])
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
+        && data.classId is string && data.classId.size() <= 40
+        && data.className is string && data.className.size() <= 60
+        && data.level is int && data.level >= 1 && data.level <= 20
+        && data.xp is int && data.xp >= 0 && data.xp <= 999
+        && data.alignment is string && data.alignment.size() <= 40
+        && data.race is string && data.race.size() <= 40
+        && isValidImageUrl(data.imageUrl, 180000)
+        && data.hp is int && data.hp >= 0 && data.hp <= 999
+        && data.maxHp is int && data.maxHp >= 1 && data.maxHp <= 999
+        && data.hp <= data.maxHp
+        && data.armor is int && data.armor >= 0 && data.armor <= 50
+        && (data.armorManualOverride == null || (data.armorManualOverride is int && data.armorManualOverride >= 0 && data.armorManualOverride <= 50))
+        && isValidDieExpr(data.damageDie)
+        && data.baseLoad is int && data.baseLoad >= 0 && data.baseLoad <= 100
+        && data.maxLoad is int && data.maxLoad >= 0 && data.maxLoad <= 100
+        && isValidStatsMap(data.stats)
+        && data.moves is list && data.moves.size() <= 10
+        && data.inventory is list && data.inventory.size() <= 12
+        && data.bonds is string && data.bonds.size() <= 2000
+        && data.notes is string && data.notes.size() <= 5000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMonster(data) {
+      return hasRequiredFields(['codexId', 'name', 'hp', 'maxHp', 'armor', 'damageDie', 'tags', 'instinct', 'moves', 'description', 'updatedAt'])
+        && hasOnlyAllowedFields(['codexId', 'name', 'hp', 'maxHp', 'armor', 'damageDie', 'tags', 'instinct', 'moves', 'description', 'updatedAt'])
+        && data.codexId is string && data.codexId.size() <= 60
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.hp is int && data.hp >= 0 && data.hp <= 9999
+        && data.maxHp is int && data.maxHp >= 1 && data.maxHp <= 9999
+        && data.hp <= data.maxHp
+        && data.armor is int && data.armor >= 0 && data.armor <= 50
+        && isValidDieExpr(data.damageDie)
+        && isValidTagsList(data.tags)
+        && data.instinct is string && data.instinct.size() <= 200
+        && isValidMonsterMovesList(data.moves)
+        && data.description is string && data.description.size() <= 1000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return hasRequiredFields(['senderUid', 'senderName', 'senderRole', 'type', 'text', 'isSecret', 'payload', 'createdAt'])
+        && hasOnlyAllowedFields(['senderUid', 'senderName', 'senderRole', 'type', 'text', 'isSecret', 'payload', 'createdAt'])
+        && data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 40
+        && data.senderRole in ['gm', 'player']
+        && data.type in ['chat', 'roll', 'move', 'damage', 'join', 'system']
+        && data.text is string && data.text.size() <= 2000
+        && data.isSecret is bool
+        && isValidMessagePayload(data.payload)
+        && (!(data.type in ['chat', 'join', 'system']) || data.payload.size() == 0)
+        && (!(data.type in ['roll', 'move']) || !('calc' in data.payload))
+        && (data.type == 'damage' || !('targetId' in data.payload))
+        && (data.type != 'damage' || (!('dwOutcome' in data.payload) && !('moveName' in data.payload)))
+        && data.createdAt is timestamp;
+    }
+
+    function validLinkedPcCharacter(sessionId, linkedId, uid) {
+      return linkedId == ''
+        || (
+          exists(/databases/$(database)/documents/sessions/$(sessionId)/characters/$(linkedId))
+          && get(/databases/$(database)/documents/sessions/$(sessionId)/characters/$(linkedId)).data.ownerUid == uid
+        );
+    }
+
+    match /sessions/{sessionId} {
+      // Non-banned members can read; non-banned outsiders with high-entropy ID may read ONLY open, unarchived sessions to join
+      allow get: if isAuthenticated()
+        && isValidSessionId(sessionId)
+        && !isBanned(sessionId, request.auth.uid)
+        && (
+          request.auth.uid in resource.data.memberIds
+          || (resource.data.isOpen == true && resource.data.archived == false)
+        );
+      allow list: if isAuthenticated() && request.auth.uid in resource.data.memberIds;
+
+      allow create: if isAuthenticated()
+        && isValidSessionId(sessionId)
+        && isValidSession(request.resource.data)
+        && request.resource.data.code == sessionId
+        && request.resource.data.gmUid == request.auth.uid
+        && request.resource.data.memberIds == [request.auth.uid]
+        && request.resource.data.archived == false
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isAuthenticated()
+        && isValidSession(request.resource.data)
+        && areImmutableFieldsUnchanged(['code', 'gmUid', 'createdAt'])
+        && (
+          (
+            resource.data.gmUid == request.auth.uid
+            && request.resource.data.updatedAt == request.time
+            && resource.data.gmUid in request.resource.data.memberIds
+            && request.resource.data.memberIds.toSet().difference(resource.data.memberIds.toSet()).size() == 0
+            && (
+              request.resource.data.activeMapId == resource.data.activeMapId
+              || exists(/databases/$(database)/documents/sessions/$(sessionId)/maps/$(request.resource.data.activeMapId))
+            )
+          )
+          || (
+            request.auth.uid != resource.data.gmUid
+            && resource.data.isOpen == true
+            && resource.data.archived == false
+            && !isBanned(sessionId, request.auth.uid)
+            && !(request.auth.uid in resource.data.memberIds)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds'])
+            && request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1
+            && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().union([request.auth.uid].toSet())
+          )
+          || (
+            request.auth.uid != resource.data.gmUid
+            && (request.auth.uid in resource.data.memberIds)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds'])
+            && request.resource.data.memberIds.size() == resource.data.memberIds.size() - 1
+            && request.resource.data.memberIds.toSet() == resource.data.memberIds.toSet().difference([request.auth.uid].toSet())
+          )
+        );
+
       allow delete: if false;
+
+      match /bans/{uid} {
+        allow get: if isSessionGM(sessionId) || (isAuthenticated() && request.auth.uid == uid);
+        allow list: if isSessionGM(sessionId);
+        allow create, update: if isSessionGM(sessionId)
+          && isSessionActive(sessionId)
+          && uid != request.auth.uid
+          && uid != get(sessionPath(sessionId)).data.gmUid
+          && !(uid in getAfter(sessionPath(sessionId)).data.memberIds)
+          && isValidBan(request.resource.data)
+          && request.resource.data.uid == uid
+          && request.resource.data.createdAt == request.time;
+        allow delete: if isSessionGM(sessionId) && isSessionActive(sessionId);
+      }
+
+      match /members/{uid} {
+        allow get, list: if isSessionMember(sessionId);
+        allow create: if isAuthenticated()
+          && request.auth.uid == uid
+          && isSessionActive(sessionId)
+          && isValidMember(request.resource.data)
+          && request.resource.data.uid == uid
+          && request.resource.data.joinedAt == request.time
+          && (
+            (isSessionGM(sessionId) && request.resource.data.role == 'gm')
+            || (!isSessionGM(sessionId) && request.resource.data.role == 'player' && isNotSystemName(request.resource.data.nickname))
+          );
+        allow update: if isAuthenticated()
+          && isSessionActive(sessionId)
+          && (request.auth.uid == uid || isSessionGM(sessionId))
+          && areImmutableFieldsUnchanged(['uid', 'role', 'joinedAt'])
+          && isValidMember(request.resource.data)
+          && (uid == get(sessionPath(sessionId)).data.gmUid || isNotSystemName(request.resource.data.nickname));
+        allow delete: if (isSessionGM(sessionId) && isSessionActive(sessionId))
+          || (
+            isSessionMember(sessionId)
+            && request.auth.uid == uid
+            && !(request.auth.uid in getAfter(sessionPath(sessionId)).data.memberIds)
+          );
+      }
+
+      match /maps/{mapId} {
+        allow get, list: if isSessionMember(sessionId);
+        allow create: if isSessionGM(sessionId)
+          && isSessionActive(sessionId)
+          && isSafeDocId(mapId)
+          && isValidMap(request.resource.data)
+          && request.resource.data.updatedAt == request.time;
+        allow update: if isSessionGM(sessionId)
+          && isSessionActive(sessionId)
+          && isValidMap(request.resource.data)
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if isSessionGM(sessionId)
+          && isSessionActive(sessionId)
+          && mapId != get(sessionPath(sessionId)).data.activeMapId;
+      }
+
+      match /tokens/{tokenId} {
+        allow get, list: if isSessionMember(sessionId);
+        allow create: if isSessionActive(sessionId)
+          && isSafeDocId(tokenId)
+          && isValidToken(request.resource.data)
+          && request.resource.data.updatedAt == request.time
+          && exists(/databases/$(database)/documents/sessions/$(sessionId)/maps/$(request.resource.data.mapId))
+          && (
+            isSessionGM(sessionId)
+            || (
+              request.resource.data.kind == 'pc'
+              && request.resource.data.ownerUid == request.auth.uid
+              && validLinkedPcCharacter(sessionId, request.resource.data.linkedId, request.auth.uid)
+            )
+          );
+        allow update: if isSessionActive(sessionId)
+          && isValidToken(request.resource.data)
+          && request.resource.data.updatedAt == request.time
+          && areImmutableFieldsUnchanged(['kind', 'ownerUid'])
+          && (
+            request.resource.data.mapId == resource.data.mapId
+            || exists(/databases/$(database)/documents/sessions/$(sessionId)/maps/$(request.resource.data.mapId))
+          )
+          && (
+            isSessionGM(sessionId)
+            || (
+              resource.data.kind == 'pc'
+              && resource.data.ownerUid == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['x', 'y', 'hp', 'maxHp', 'name', 'imageUrl', 'color', 'updatedAt'])
+            )
+          );
+        allow delete: if isSessionActive(sessionId)
+          && (isSessionGM(sessionId) || (resource.data.kind == 'pc' && resource.data.ownerUid == request.auth.uid));
+      }
+
+      match /characters/{charId} {
+        allow get, list: if isSessionMember(sessionId);
+        allow create: if isSessionActive(sessionId)
+          && isSafeDocId(charId)
+          && isValidCharacter(request.resource.data)
+          && request.resource.data.moves.size() <= 5
+          && request.resource.data.inventory.size() <= 8
+          && isValidCharMoves(request.resource.data.moves)
+          && isValidCharInventory(request.resource.data.inventory)
+          && request.resource.data.updatedAt == request.time
+          && (
+            isSessionGM(sessionId)
+            || (
+              request.resource.data.ownerUid == request.auth.uid
+              && (!charId.matches('^char_.*') || charId == 'char_' + request.auth.uid)
+            )
+          );
+        allow update: if isSessionActive(sessionId)
+          && isValidCharacter(request.resource.data)
+          && (
+            ('moves' in resource.data && request.resource.data.moves == resource.data.moves
+              && 'inventory' in resource.data && request.resource.data.inventory == resource.data.inventory)
+            || ('moves' in resource.data && request.resource.data.moves == resource.data.moves
+              && isValidCharInventory(request.resource.data.inventory))
+            || ('inventory' in resource.data && request.resource.data.inventory == resource.data.inventory
+              && isValidCharMoves(request.resource.data.moves))
+            || (request.resource.data.moves.size() <= 5 && request.resource.data.inventory.size() <= 8
+              && isValidCharMoves(request.resource.data.moves) && isValidCharInventory(request.resource.data.inventory))
+          )
+          && request.resource.data.updatedAt == request.time
+          && areImmutableFieldsUnchanged(['ownerUid'])
+          && (isSessionGM(sessionId) || resource.data.ownerUid == request.auth.uid);
+        allow delete: if isSessionActive(sessionId)
+          && (isSessionGM(sessionId) || resource.data.ownerUid == request.auth.uid);
+      }
+
+      match /monsters/{monsterId} {
+        allow get, list: if isSessionMember(sessionId);
+        allow create: if isSessionGM(sessionId)
+          && isSessionActive(sessionId)
+          && isSafeDocId(monsterId)
+          && isValidMonster(request.resource.data)
+          && request.resource.data.updatedAt == request.time;
+        allow update: if isSessionGM(sessionId)
+          && isSessionActive(sessionId)
+          && isValidMonster(request.resource.data)
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if isSessionGM(sessionId) && isSessionActive(sessionId);
+      }
+
+      match /messages/{msgId} {
+        allow get, list: if isSessionMember(sessionId);
+        allow create: if isSessionActive(sessionId)
+          && isSafeDocId(msgId)
+          && isValidMessage(request.resource.data)
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.isSecret == false
+          && request.resource.data.createdAt == request.time
+          && (
+            (request.resource.data.senderRole == 'gm' && isSessionGM(sessionId))
+            || (
+              request.resource.data.senderRole == 'player'
+              && !isSessionGM(sessionId)
+              && request.resource.data.type != 'system'
+              && isNotSystemName(request.resource.data.senderName)
+              && (
+                (
+                  request.resource.data.type == 'join'
+                  && msgId == 'join_' + request.auth.uid
+                  && request.resource.data.text == request.resource.data.senderName + '님이 입장했습니다.'
+                  && !exists(memberPath(sessionId, request.auth.uid))
+                  && existsAfter(memberPath(sessionId, request.auth.uid))
+                  && getAfter(memberPath(sessionId, request.auth.uid)).data.nickname == request.resource.data.senderName
+                )
+                || (
+                  !(request.resource.data.type in ['system', 'join'])
+                  && matchesMemberNickname(sessionId, request.auth.uid, request.resource.data.senderName)
+                )
+              )
+            )
+          );
+        allow update, delete: if false;
+      }
+
+      match /gm_messages/{msgId} {
+        allow get, list: if isSessionGM(sessionId)
+          || (isSessionMember(sessionId) && resource.data.senderUid == request.auth.uid);
+        allow create: if isSessionActive(sessionId)
+          && isSafeDocId(msgId)
+          && isValidMessage(request.resource.data)
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.isSecret == true
+          && request.resource.data.createdAt == request.time
+          && (
+            (request.resource.data.senderRole == 'gm' && isSessionGM(sessionId))
+            || (
+              request.resource.data.senderRole == 'player'
+              && !isSessionGM(sessionId)
+              && !(request.resource.data.type in ['system', 'join'])
+              && isNotSystemName(request.resource.data.senderName)
+              && matchesMemberNickname(sessionId, request.auth.uid, request.resource.data.senderName)
+            )
+          );
+        allow update, delete: if false;
+      }
     }
 
     match /{document=**} {
