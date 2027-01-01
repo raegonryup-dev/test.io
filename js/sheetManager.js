@@ -247,6 +247,14 @@ export function renderCharacterSheet(containerEl, ctx) {
           <span class="combat-label">하중</span>
           <strong class="${currentLoad > maxLoad ? 'text-danger' : ''}">${currentLoad} / ${maxLoad}</strong>
         </div>
+        <div class="combat-box">
+          <span class="combat-label">소지금</span>
+          <input type="number" id="cs-gold" min="0" max="999999" value="${Number(char.gold) || 0}" ${!canEdit ? 'disabled' : ''} />
+        </div>
+      </div>
+
+      <div style="display:flex; gap:6px; margin-bottom:8px;">
+        <button type="button" class="btn btn-sm btn-primary touch-btn" id="cs-open-bag" style="flex:1;">🎒 가방 열기 (${(char.inventory || []).length})</button>
       </div>
 
       <div class="damage-roll-strip">
@@ -486,6 +494,15 @@ export function renderCharacterSheet(containerEl, ctx) {
       const n = Math.max(0, Number(val) || 0);
       saveChar({ armorManualOverride: n, armor: n }, true);
     }
+  });
+
+  containerEl.querySelector('#cs-gold')?.addEventListener('change', (e) => {
+    const g = Math.max(0, Math.round(Number(e.target.value) || 0));
+    saveChar({ gold: g }, true);
+  });
+
+  containerEl.querySelector('#cs-open-bag')?.addEventListener('click', () => {
+    ctx.onOpenBag?.(char);
   });
 
   containerEl.querySelector('#cs-place-token')?.addEventListener('click', () => ctx.onPlaceToken?.(char));

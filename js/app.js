@@ -1,14 +1,14 @@
 // Main Application Controller for Web TRPG VTT Platform (Dungeon World + D&D Extensible)
 import { loadRuleset, applyCustomJsonOverride, rebuildRulesetIndexes, formatSigned } from './rulesLoader.js';
 import { parseCommand, rollExpression, formatRollBreakdown } from './diceEngine.js';
-import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt5';
-import { renderCharacterSheet, createDefaultCharacter } from './sheetManager.js';
+import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt6';
+import { renderCharacterSheet, createDefaultCharacter } from './sheetManager.js?v=vtt6';
 import { renderMonsterTracker, calculateArmorDamage } from './monsterTracker.js';
 import { buildSessionMarkdown, buildSessionText, downloadTextFile } from './exporter.js';
 import { createFirebaseAdapter } from './realtimeFirebase.js';
 import { createP2PAdapter } from './realtimeP2P.js';
-import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound } from './soundFx.js?v=vtt5';
-import { enqueueImpactRoll } from './impactOverlay.js?v=vtt5';
+import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound } from './soundFx.js?v=vtt6';
+import { enqueueImpactRoll } from './impactOverlay.js?v=vtt6';
 
 const THEME_KEY = 'vtt_theme_v1';
 const NICK_KEY = 'vtt_nick_v1';
@@ -518,6 +518,7 @@ function initCanvasIfNeeded() {
     },
     onTokenSelect(tok) {
       selectedTokenId = tok ? tok.id : null;
+      if (!tok) closeTokenQuickPopover();
       if (tok && tok.kind === 'monster' && tok.linkedId) {
         targetMonsterId = tok.linkedId;
       }
@@ -525,6 +526,26 @@ function initCanvasIfNeeded() {
       renderChatTargetBadge();
       renderLeftPane();
       vttCanvas?.setState({ selectedTokenId, targetTokenId: getTargetTokenId() });
+    },
+    onTokenQuickOpen(tok, screenPos) {
+      openTokenQuickPopover(tok, screenPos);
+    },
+    onPortalClick(portal) {
+      handlePortalClick(portal);
+    },
+    onPortalEdit(portal) {
+      if (roomState.isGm) openPortalModal(portal);
+    },
+    async onPortalMove(portalId, x, y) {
+      if (!roomState.isGm) return;
+      const m = getActiveMap();
+      if (!m) return;
+      const portals = Array.isArray(m.portals) ? structuredClone(m.portals) : [];
+      const target = portals.find((pt) => pt.id === portalId);
+      if (!target) return;
+      target.x = x;
+      target.y = y;
+      await adapter.upsertMap({ ...m, portals });
     },
     onPermissionDenied(tok) {
       showToast(`"${tok.name}" 토큰은 GM 또는 소유자만 이동할 수 있습니다.`);
@@ -1070,6 +1091,9 @@ function renderLeftPane() {
       async onSaveChar(updated, syncTokenHp) {
         await adapter.upsertCharacter(updated, syncTokenHp);
       },
+      onOpenBag(char) {
+        openBagModal(char);
+      },
       async onPlaceToken(char) {
         const existing = roomState.tokens.find((t) => t.kind === 'pc' && t.linkedId === char.id);
         if (existing) {
@@ -1419,3 +1443,579 @@ async function bootstrap() {
 }
 
 bootstrap();
+
+// ============================================================================
+// DRAGGABLE LEFT / RIGHT PANE RESIZERS (PERSISTED IN LOCALSTORAGE)
+// ============================================================================
+(function initPaneResizers() {
+  const ws = document.getElementById('workspaceGrid');
+  const resL = document.getElementById('resizerLeft');
+  const resR = document.getElementById('resizerRight');
+  if (!ws || !resL || !resR) return;
+
+  const savedL = Number(localStorage.getItem('vtt_left_pane_w'));
+  const savedR = Number(localStorage.getItem('vtt_right_pane_w'));
+  if (savedL >= 220 && savedL <= 540) ws.style.setProperty('--left-pane-w', `${savedL}px`);
+  if (savedR >= 240 && savedR <= 560) ws.style.setProperty('--right-pane-w', `${savedR}px`);
+
+  function bindResizer(handle, side) {
+    handle.addEventListener('pointerdown', (e) => {
+      if (window.innerWidth < 1024) return;
+      e.preventDefault();
+      handle.setPointerCapture?.(e.pointerId);
+      handle.classList.add('dragging');
+      const startX = e.clientX;
+      const startW = side === 'left'
+        ? document.getElementById('paneLeft').getBoundingClientRect().width
+        : document.querySelector('.pane-right').getBoundingClientRect().width;
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        const nextW = side === 'left'
+          ? Math.max(220, Math.min(540, Math.round(startW + dx)))
+          : Math.max(240, Math.min(560, Math.round(startW - dx)));
+        ws.style.setProperty(side === 'left' ? '--left-pane-w' : '--right-pane-w', `${nextW}px`);
+        vttCanvas?.resize?.();
+      };
+      const onUp = () => {
+        handle.classList.remove('dragging');
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        const cur = ws.style.getPropertyValue(side === 'left' ? '--left-pane-w' : '--right-pane-w');
+        const num = parseInt(cur, 10);
+        if (Number.isFinite(num)) {
+          try {
+            localStorage.setItem(side === 'left' ? 'vtt_left_pane_w' : 'vtt_right_pane_w', String(num));
+          } catch {}
+        }
+        vttCanvas?.resize?.();
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+  }
+
+  bindResizer(resL, 'left');
+  bindResizer(resR, 'right');
+})();
+
+// ============================================================================
+// TOKEN QUICK ACTION POPOVER (HP / GOLD / BAG DIRECTLY BELOW TOKEN)
+// ============================================================================
+let quickPopoverTokenId = null;
+
+function closeTokenQuickPopover() {
+  quickPopoverTokenId = null;
+  document.getElementById('tokenQuickPopover')?.classList.add('hidden');
+}
+
+function getLinkedCharForToken(tok) {
+  if (!tok) return null;
+  if (tok.linkedId) {
+    const byId = roomState.characters.find((c) => c.id === tok.linkedId);
+    if (byId) return byId;
+  }
+  if (tok.ownerUid) {
+    return roomState.characters.find((c) => c.ownerUid === tok.ownerUid) || null;
+  }
+  return null;
+}
+
+function openTokenQuickPopover(tok, screenPos) {
+  const pop = document.getElementById('tokenQuickPopover');
+  const wrap = document.getElementById('canvasWrap');
+  if (!pop || !wrap || !tok) return;
+
+  const canEdit = roomState.isGm || (tok.ownerUid && tok.ownerUid === currentUid());
+  const linkedChar = tok.kind === 'pc' ? getLinkedCharForToken(tok) : null;
+  const linkedMon = tok.kind === 'monster' && tok.linkedId
+    ? roomState.monsters.find((m) => m.id === tok.linkedId)
+    : null;
+
+  quickPopoverTokenId = tok.id;
+  const hp = Number(linkedChar ? linkedChar.hp : (linkedMon ? linkedMon.hp : tok.hp)) || 0;
+  const maxHp = Number(linkedChar ? linkedChar.maxHp : (linkedMon ? linkedMon.maxHp : tok.maxHp)) || 10;
+  const gold = linkedChar ? (Number(linkedChar.gold) || 0) : null;
+
+  pop.innerHTML = `
+    <div class="tqp-head">
+      <span>${esc(tok.name)}</span>
+      <button type="button" class="btn btn-sm" id="tqpCloseBtn" style="padding:2px 6px;">✕</button>
+    </div>
+    <div class="tqp-row">
+      <span class="tqp-label">HP</span>
+      <div class="tqp-stepper">
+        ${canEdit ? `<button type="button" id="tqpHpMinus">−1</button>` : ''}
+        <input type="number" id="tqpHpInput" value="${hp}" min="0" max="999" ${!canEdit ? 'disabled' : ''} />
+        <span class="text-muted" style="font-size:11px;">/ ${maxHp}</span>
+        ${canEdit ? `<button type="button" id="tqpHpPlus">+1</button>` : ''}
+      </div>
+    </div>
+    ${linkedChar ? `
+      <div class="tqp-row">
+        <span class="tqp-label">소지금</span>
+        <div class="tqp-stepper">
+          ${canEdit ? `<button type="button" id="tqpGoldMinus">−10</button>` : ''}
+          <input type="number" id="tqpGoldInput" value="${gold}" min="0" max="999999" ${!canEdit ? 'disabled' : ''} />
+          <span class="text-muted" style="font-size:11px;">G</span>
+          ${canEdit ? `<button type="button" id="tqpGoldPlus">+10</button>` : ''}
+        </div>
+      </div>
+    ` : ''}
+    <div class="tqp-actions">
+      ${linkedChar ? `<button type="button" class="btn btn-sm btn-primary" id="tqpBagBtn">🎒 가방 (${(linkedChar.inventory || []).length})</button>` : ''}
+      ${canEdit ? `<button type="button" class="btn btn-sm btn-danger" id="tqpDelBtn">삭제</button>` : ''}
+    </div>
+  `;
+
+  pop.classList.remove('hidden');
+
+  // Position cleanly below token, clamped within canvasWrap
+  const rect = wrap.getBoundingClientRect();
+  const popW = pop.offsetWidth || 250;
+  const popH = pop.offsetHeight || 130;
+  const left = Math.max(8, Math.min(rect.width - popW - 8, Math.round((screenPos?.x || rect.width / 2) - popW / 2)));
+  const top = Math.max(8, Math.min(rect.height - popH - 8, Math.round(screenPos?.y || rect.height / 2)));
+  pop.style.left = `${left}px`;
+  pop.style.top = `${top}px`;
+
+  pop.querySelector('#tqpCloseBtn')?.addEventListener('click', closeTokenQuickPopover);
+
+  const applyHp = async (nextVal) => {
+    const clamped = Math.max(0, Math.min(maxHp, Math.round(Number(nextVal) || 0)));
+    const inp = pop.querySelector('#tqpHpInput');
+    if (inp) inp.value = String(clamped);
+    if (linkedChar) {
+      await adapter.upsertCharacter({ ...linkedChar, hp: clamped }, true);
+    } else if (linkedMon) {
+      await adapter.upsertMonster({ ...linkedMon, hp: clamped }, true);
+    } else {
+      await adapter.upsertToken({ ...tok, hp: clamped });
+    }
+  };
+
+  pop.querySelector('#tqpHpMinus')?.addEventListener('click', () => applyHp((Number(pop.querySelector('#tqpHpInput')?.value) || 0) - 1));
+  pop.querySelector('#tqpHpPlus')?.addEventListener('click', () => applyHp((Number(pop.querySelector('#tqpHpInput')?.value) || 0) + 1));
+  pop.querySelector('#tqpHpInput')?.addEventListener('change', (e) => applyHp(e.target.value));
+
+  if (linkedChar) {
+    const applyGold = async (nextVal) => {
+      const g = Math.max(0, Math.round(Number(nextVal) || 0));
+      const inp = pop.querySelector('#tqpGoldInput');
+      if (inp) inp.value = String(g);
+      await adapter.upsertCharacter({ ...linkedChar, gold: g }, false);
+    };
+    pop.querySelector('#tqpGoldMinus')?.addEventListener('click', () => applyGold((Number(pop.querySelector('#tqpGoldInput')?.value) || 0) - 10));
+    pop.querySelector('#tqpGoldPlus')?.addEventListener('click', () => applyGold((Number(pop.querySelector('#tqpGoldInput')?.value) || 0) + 10));
+    pop.querySelector('#tqpGoldInput')?.addEventListener('change', (e) => applyGold(e.target.value));
+
+    pop.querySelector('#tqpBagBtn')?.addEventListener('click', () => {
+      closeTokenQuickPopover();
+      const fresh = roomState.characters.find((c) => c.id === linkedChar.id) || linkedChar;
+      openBagModal(fresh);
+    });
+  }
+
+  pop.querySelector('#tqpDelBtn')?.addEventListener('click', async () => {
+    closeTokenQuickPopover();
+    await adapter.deleteToken(tok.id);
+    showToast(`"${tok.name}" 토큰을 삭제했습니다.`);
+  });
+}
+
+// ============================================================================
+// SPATIAL 3D-STYLE BAG / INVENTORY MODAL (DRAG & DROP SLOT REARRANGEMENT)
+// ============================================================================
+let activeBagCharId = null;
+
+function inferItemIcon(item) {
+  const txt = `${item?.name || ''} ${(item?.tags || []).join(' ')}`.toLowerCase();
+  if (/검|칼|도끼|창|활|단검|지팡이|무기|피해|근접|원거리/.test(txt)) return '⚔';
+  if (/방패|갑옷|투구|장갑|사슬|판금/.test(txt)) return '🛡';
+  if (/물약|포션|붕대|약초|치유/.test(txt)) return '🧪';
+  if (/식량|빵|물|술|여관/.test(txt)) return '🍖';
+  if (/횃불|등불|랜턴|불/.test(txt)) return '🔦';
+  if (/책|주문|두루마리|마법|지도/.test(txt)) return '📜';
+  if (/보석|반지|목걸이|금화|열쇠/.test(txt)) return '💎';
+  return '🎒';
+}
+
+function openBagModal(char) {
+  if (!char) return;
+  activeBagCharId = char.id;
+  renderBagModal();
+  document.getElementById('bagModal')?.classList.remove('hidden');
+}
+
+function renderBagModal() {
+  const char = roomState.characters.find((c) => c.id === activeBagCharId);
+  if (!char) return;
+  const canEdit = roomState.isGm || char.ownerUid === currentUid();
+  const inv = Array.isArray(char.inventory) ? char.inventory : [];
+
+  // Ensure every item has a unique slotIndex
+  const used = new Set();
+  const normalized = inv.map((item) => {
+    let s = Number.isInteger(item.slotIndex) && item.slotIndex >= 0 && !used.has(item.slotIndex)
+      ? item.slotIndex
+      : 0;
+    while (used.has(s)) s += 1;
+    used.add(s);
+    return { ...item, slotIndex: s };
+  });
+
+  const maxSlot = Math.max(15, ...normalized.map((it) => it.slotIndex));
+  const totalSlots = Math.ceil((maxSlot + 1) / 4) * 4;
+  const totalWeight = normalized.reduce((sum, it) => sum + (Number(it.weight) || 0), 0);
+  const maxLoad = Number(char.maxLoad) || 10;
+
+  document.getElementById('bagModalTitle').textContent = `${char.name}의 가방`;
+  document.getElementById('bagMetaBar').innerHTML = `
+    <span>하중: <strong class="${totalWeight > maxLoad ? 'text-danger' : ''}">${totalWeight} / ${maxLoad}</strong></span>
+    <span>소지금: <strong style="color:var(--accent);">${Number(char.gold) || 0} G</strong></span>
+    <span class="text-muted" style="font-size:11.5px;">아이템을 드래그하여 가방 내 위치를 자유롭게 바꾸세요</span>
+  `;
+
+  const slotMap = new Map(normalized.map((it) => [it.slotIndex, it]));
+  const grid = document.getElementById('bagGrid');
+  grid.innerHTML = Array.from({ length: totalSlots }, (_, idx) => {
+    const it = slotMap.get(idx);
+    if (!it) {
+      return `<div class="bag-slot" data-slot="${idx}"></div>`;
+    }
+    const tags = Array.isArray(it.tags) ? it.tags.join(', ') : '';
+    return `
+      <div class="bag-slot" data-slot="${idx}">
+        <div class="bag-item-card" draggable="${canEdit ? 'true' : 'false'}" data-item-slot="${idx}" title="${esc(tags)}">
+          <div class="bag-item-top">
+            <span class="bag-item-icon">${inferItemIcon(it)}</span>
+            ${canEdit ? `<button type="button" class="bag-item-del" data-del-slot="${idx}" title="버리기">✕</button>` : ''}
+          </div>
+          <div class="bag-item-name">${esc(it.name)}</div>
+          <div class="bag-item-foot">
+            <span>무게 ${Number(it.weight) || 0}</span>
+            <span>${esc(tags.slice(0, 10))}</span>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  // Drag & Drop slot rearrangement
+  let dragFromSlot = null;
+  grid.querySelectorAll('.bag-item-card').forEach((card) => {
+    card.addEventListener('dragstart', (e) => {
+      dragFromSlot = Number(card.dataset.itemSlot);
+      card.classList.add('dragging');
+      e.dataTransfer?.setData('text/plain', String(dragFromSlot));
+    });
+    card.addEventListener('dragend', () => {
+      card.classList.remove('dragging');
+      grid.querySelectorAll('.bag-slot.drag-over').forEach((el) => el.classList.remove('drag-over'));
+    });
+  });
+
+  grid.querySelectorAll('.bag-slot').forEach((slotEl) => {
+    slotEl.addEventListener('dragover', (e) => {
+      if (!canEdit) return;
+      e.preventDefault();
+      slotEl.classList.add('drag-over');
+    });
+    slotEl.addEventListener('dragleave', () => slotEl.classList.remove('drag-over'));
+    slotEl.addEventListener('drop', async (e) => {
+      if (!canEdit) return;
+      e.preventDefault();
+      slotEl.classList.remove('drag-over');
+      const toSlot = Number(slotEl.dataset.slot);
+      if (dragFromSlot === null || dragFromSlot === toSlot) return;
+
+      const nextInv = normalized.map((it) => {
+        if (it.slotIndex === dragFromSlot) return { ...it, slotIndex: toSlot };
+        if (it.slotIndex === toSlot) return { ...it, slotIndex: dragFromSlot };
+        return it;
+      });
+      await adapter.upsertCharacter({ ...char, inventory: nextInv }, false);
+      renderBagModal();
+    });
+  });
+
+  grid.querySelectorAll('[data-del-slot]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const s = Number(btn.dataset.delSlot);
+      const nextInv = normalized.filter((it) => it.slotIndex !== s);
+      await adapter.upsertCharacter({ ...char, inventory: nextInv }, false);
+      renderBagModal();
+    });
+  });
+
+  // Rulebook quick presets
+  const presetRow = document.getElementById('bagPresetRow');
+  const ruleItems = Array.isArray(rulesData?.items) ? rulesData.items.slice(0, 6) : [];
+  presetRow.innerHTML = canEdit && ruleItems.length > 0
+    ? ruleItems.map((ri) => `<button type="button" class="class-pick-chip" data-bag-preset="${esc(ri.id)}">+ ${esc(ri.name)}</button>`).join('')
+    : '';
+  presetRow.querySelectorAll('[data-bag-preset]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const ri = ruleItems.find((x) => x.id === btn.dataset.bagPreset);
+      if (!ri) return;
+      const nextInv = [...normalized, {
+        id: `${ri.id}_${Date.now()}`,
+        name: ri.name,
+        weight: Number(ri.weight) || 0,
+        tags: Array.isArray(ri.tags) ? ri.tags : [],
+        armorBonus: Number(ri.armor_bonus) || 0,
+        damageBonus: Number(ri.damage_bonus) || 0,
+        equipped: true,
+      }];
+      await adapter.upsertCharacter({ ...char, inventory: nextInv }, false);
+      renderBagModal();
+    });
+  });
+}
+
+document.getElementById('bagAddItemBtn')?.addEventListener('click', async () => {
+  const char = roomState.characters.find((c) => c.id === activeBagCharId);
+  if (!char) return;
+  const nameEl = document.getElementById('bagNewName');
+  const weightEl = document.getElementById('bagNewWeight');
+  const tagsEl = document.getElementById('bagNewTags');
+  const name = nameEl.value.trim();
+  if (!name) return;
+  const tags = tagsEl.value.split(',').map((s) => s.trim()).filter(Boolean);
+  const nextInv = [...(char.inventory || []), {
+    id: `item_${Date.now()}`,
+    name,
+    weight: Math.max(0, Number(weightEl.value) || 0),
+    tags,
+    equipped: true,
+  }];
+  nameEl.value = '';
+  tagsEl.value = '';
+  await adapter.upsertCharacter({ ...char, inventory: nextInv }, false);
+  renderBagModal();
+});
+
+// ============================================================================
+// FREE-HIERARCHY MAP PORTALS, SITUATION SCENES (SHOP/FORGE) & BACK NAVIGATION
+// ============================================================================
+const mapHistoryStack = [];
+let activeScenePortal = null;
+
+function renderMapNavBar() {
+  const bar = document.getElementById('mapNavBar');
+  const crumbEl = document.getElementById('mapBreadcrumb');
+  const backBtn = document.getElementById('mapBackBtn');
+  if (!bar || !crumbEl || !backBtn) return;
+
+  if (mapHistoryStack.length === 0) {
+    bar.classList.add('hidden');
+    return;
+  }
+
+  const curMap = getActiveMap();
+  const prevId = mapHistoryStack[mapHistoryStack.length - 1];
+  const prevMap = roomState.maps.find((m) => m.id === prevId);
+
+  bar.classList.remove('hidden');
+  backBtn.textContent = `← 이전: ${prevMap ? prevMap.name : '이전 맵'}`;
+
+  const crumbs = mapHistoryStack.map((mid, idx) => {
+    const m = roomState.maps.find((x) => x.id === mid);
+    return `<button type="button" class="crumb-btn" data-crumb-idx="${idx}">${esc(m ? m.name : mid)}</button><span>›</span>`;
+  }).join('');
+  crumbEl.innerHTML = `${crumbs}<span class="crumb-current">${esc(curMap ? curMap.name : '')}</span>`;
+
+  crumbEl.querySelectorAll('[data-crumb-idx]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const idx = Number(btn.dataset.crumbIdx);
+      const targetId = mapHistoryStack[idx];
+      mapHistoryStack.splice(idx);
+      await navigateToMapId(targetId, false);
+    });
+  });
+}
+
+async function navigateToMapId(targetMapId, pushHistory = true) {
+  const curMap = getActiveMap();
+  if (!targetMapId || !roomState.maps.some((m) => m.id === targetMapId)) {
+    showToast('연결된 대상 맵을 찾을 수 없습니다.');
+    return;
+  }
+  if (pushHistory && curMap && curMap.id !== targetMapId) {
+    mapHistoryStack.push(curMap.id);
+  }
+  closeSceneOverlay();
+  closeTokenQuickPopover();
+  if (roomState.isGm) {
+    await adapter.setActiveMap(targetMapId);
+  } else {
+    roomState.session.activeMapId = targetMapId;
+    renderMapSelector();
+    syncCanvasState();
+  }
+  renderMapNavBar();
+}
+
+document.getElementById('mapBackBtn')?.addEventListener('click', async () => {
+  if (mapHistoryStack.length === 0) return;
+  const prevId = mapHistoryStack.pop();
+  await navigateToMapId(prevId, false);
+});
+
+function handlePortalClick(portal) {
+  if (!portal) return;
+  if (portal.kind === 'scene') {
+    openSceneOverlay(portal);
+    return;
+  }
+  if (portal.targetMapId) {
+    navigateToMapId(portal.targetMapId, true);
+  } else {
+    showToast('이 포탈에 연결된 대상 맵이 없습니다. GM이 우클릭해 설정하세요.');
+  }
+}
+
+function openSceneOverlay(portal) {
+  activeScenePortal = portal;
+  const ov = document.getElementById('sceneOverlay');
+  const bg = document.getElementById('sceneOverlayBg');
+  const tag = document.getElementById('sceneOverlayTag');
+  const title = document.getElementById('sceneOverlayTitle');
+  const body = document.getElementById('sceneOverlayBody');
+  if (!ov || !body) return;
+
+  bg.style.backgroundImage = portal.sceneImageUrl ? `url("${portal.sceneImageUrl}")` : 'none';
+  tag.textContent = `${portal.icon || '🛒'} 상황 씬`;
+  title.textContent = portal.name || '상황 씬';
+
+  const lines = String(portal.sceneItems || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const itemsHtml = lines.length > 0
+    ? `<div class="scene-items-grid">${lines.map((line) => {
+        const parts = line.split('|').map((s) => s.trim());
+        const itemName = parts[0] || line;
+        const price = parts[1] || '';
+        const note = parts[2] || '';
+        return `
+          <div class="scene-item-card">
+            <div class="scene-item-card-head">
+              <span>${esc(itemName)}</span>
+              ${price ? `<span class="scene-item-price">${esc(price)}</span>` : ''}
+            </div>
+            ${note ? `<div class="scene-item-note">${esc(note)}</div>` : ''}
+          </div>
+        `;
+      }).join('')}</div>`
+    : '';
+
+  body.innerHTML = `
+    ${portal.sceneDesc ? `<div class="scene-desc-box">${esc(portal.sceneDesc)}</div>` : ''}
+    ${itemsHtml || (!portal.sceneDesc ? '<div class="muted-note">GM이 [편집] 버튼으로 상황 설명이나 상점 품목을 추가할 수 있습니다.</div>' : '')}
+  `;
+
+  ov.classList.remove('hidden');
+}
+
+function closeSceneOverlay() {
+  activeScenePortal = null;
+  document.getElementById('sceneOverlay')?.classList.add('hidden');
+}
+
+document.getElementById('sceneBackBtn')?.addEventListener('click', closeSceneOverlay);
+document.getElementById('sceneEditBtn')?.addEventListener('click', () => {
+  if (activeScenePortal && roomState.isGm) {
+    openPortalModal(activeScenePortal);
+  }
+});
+
+// GM Portal / Situation Scene Modal
+function syncPortalModalKindUi() {
+  const kind = document.getElementById('portalKind').value;
+  document.getElementById('portalTargetMapWrap').classList.toggle('hidden', kind !== 'map');
+  document.getElementById('portalSceneWrap').classList.toggle('hidden', kind !== 'scene');
+}
+
+document.getElementById('portalKind')?.addEventListener('change', syncPortalModalKindUi);
+
+function openPortalModal(existing = null) {
+  if (!roomState.isGm) return;
+  const curMap = getActiveMap();
+  document.getElementById('portalModalTitle').textContent = existing ? '포탈 / 상황 씬 편집' : '포탈 / 상황 씬 핀 추가';
+  document.getElementById('portalEditId').value = existing?.id || '';
+  document.getElementById('portalName').value = existing?.name || '';
+  document.getElementById('portalKind').value = existing?.kind || 'map';
+  document.getElementById('portalIcon').value = existing?.icon || (existing?.kind === 'scene' ? '🛒' : '🚪');
+
+  const sel = document.getElementById('portalTargetMapId');
+  sel.innerHTML = roomState.maps
+    .filter((m) => m.id !== curMap?.id)
+    .map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`)
+    .join('') || '<option value="">(먼저 [+ 맵]으로 이동할 맵을 추가하세요)</option>';
+  if (existing?.targetMapId) sel.value = existing.targetMapId;
+
+  document.getElementById('portalSceneImg').value = existing?.sceneImageUrl || '';
+  document.getElementById('portalSceneDesc').value = existing?.sceneDesc || '';
+  document.getElementById('portalSceneItems').value = existing?.sceneItems || '';
+  document.getElementById('portalDeleteBtn').classList.toggle('hidden', !existing);
+  document.getElementById('portalSaveBtn').textContent = existing ? '저장' : '맵에 배치';
+
+  syncPortalModalKindUi();
+  document.getElementById('portalModal')?.classList.remove('hidden');
+}
+
+document.getElementById('addPortalBtn')?.addEventListener('click', () => openPortalModal(null));
+
+document.getElementById('portalSaveBtn')?.addEventListener('click', async () => {
+  const m = getActiveMap();
+  if (!m || !roomState.isGm) return;
+  const editId = document.getElementById('portalEditId').value.trim();
+  const name = document.getElementById('portalName').value.trim() || '포탈';
+  const kind = document.getElementById('portalKind').value;
+  const icon = document.getElementById('portalIcon').value;
+  const targetMapId = kind === 'map' ? document.getElementById('portalTargetMapId').value : '';
+  const sceneImageUrl = kind === 'scene' ? document.getElementById('portalSceneImg').value.trim() : '';
+  const sceneDesc = kind === 'scene' ? document.getElementById('portalSceneDesc').value.trim() : '';
+  const sceneItems = kind === 'scene' ? document.getElementById('portalSceneItems').value.trim() : '';
+
+  const portals = Array.isArray(m.portals) ? structuredClone(m.portals) : [];
+  if (editId) {
+    const idx = portals.findIndex((pt) => pt.id === editId);
+    if (idx >= 0) {
+      portals[idx] = { ...portals[idx], name, kind, icon, targetMapId, sceneImageUrl, sceneDesc, sceneItems };
+      if (activeScenePortal?.id === editId) openSceneOverlay(portals[idx]);
+    }
+  } else {
+    const center = vttCanvas?.getViewportCenterWorld() || { x: 400, y: 300 };
+    portals.push({
+      id: `portal_${Date.now()}`,
+      name,
+      kind,
+      icon,
+      x: center.x,
+      y: center.y,
+      targetMapId,
+      sceneImageUrl,
+      sceneDesc,
+      sceneItems,
+    });
+  }
+
+  await adapter.upsertMap({ ...m, portals });
+  document.getElementById('portalModal')?.classList.add('hidden');
+  showToast(editId ? '포탈/씬을 수정했습니다.' : `"${name}" 핀을 맵에 배치했습니다. 드래그해 위치를 옮기세요.`);
+});
+
+document.getElementById('portalDeleteBtn')?.addEventListener('click', async () => {
+  const m = getActiveMap();
+  const editId = document.getElementById('portalEditId').value.trim();
+  if (!m || !editId || !roomState.isGm) return;
+  const portals = (Array.isArray(m.portals) ? m.portals : []).filter((pt) => pt.id !== editId);
+  await adapter.upsertMap({ ...m, portals });
+  if (activeScenePortal?.id === editId) closeSceneOverlay();
+  document.getElementById('portalModal')?.classList.add('hidden');
+  showToast('포탈/씬 핀을 삭제했습니다.');
+});

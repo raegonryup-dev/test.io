@@ -6,7 +6,7 @@
   <title>Tabletop VTT — 실시간 웹 TRPG 테이블</title>
   <meta name="description" content="설치 없이 PC, 태블릿, 모바일 브라우저에서 즉시 접속하는 실시간 웹 TRPG 버추얼 테이블탑(VTT). 던전 월드 룰 자동 판정, 인터랙티브 맵, 캐릭터 시트 및 몬스터 트래커 지원." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='12' fill='%23191e26' stroke='%23d4a039' stroke-width='4'/%3E%3Cpolygon points='32,12 52,24 52,40 32,52 12,40 12,24' fill='none' stroke='%23d4a039' stroke-width='3.5'/%3E%3Ctext x='32' y='38' font-family='sans-serif' font-weight='800' font-size='18' text-anchor='middle' fill='%23ece7dc'%3E20%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./css/styles.css?v=vtt5" />
+  <link rel="stylesheet" href="./css/styles.css?v=vtt6" />
 </head>
 <body>
   <!-- ========================================================================
@@ -132,13 +132,16 @@
         <div class="pane-scroll hidden" id="leftTabRules"></div>
       </aside>
 
+      <div class="pane-resizer desktop-only" id="resizerLeft" title="드래그하여 좌측 패널 너비 조절" aria-label="좌측 패널 너비 조절"></div>
+
       <!-- CENTER: INTERACTIVE VTT MAP CANVAS -->
       <section class="pane-center">
         <div class="map-toolbar">
           <div class="toolbar-group">
-            <select id="mapSelect" class="input-sm" style="width:auto; max-width:160px;" aria-label="장면 맵 선택"></select>
+            <select id="mapSelect" class="input-sm" style="width:auto; max-width:150px;" aria-label="장면 맵 선택"></select>
             <button type="button" class="btn btn-sm gm-only" id="addMapBtn">+ 맵</button>
             <button type="button" class="btn btn-sm gm-only" id="editMapBtn">설정</button>
+            <button type="button" class="btn btn-sm gm-only" id="addPortalBtn" title="맵 위에 다른 맵이나 상점/대장간 같은 상황 씬으로 연결되는 포탈 핀을 배치합니다">+ 포탈/씬</button>
           </div>
           <div class="toolbar-group">
             <button type="button" class="btn btn-sm" id="gridToggleBtn">격자 ON</button>
@@ -148,7 +151,13 @@
           </div>
         </div>
 
-        <div class="canvas-wrap">
+        <!-- Prominent Map Navigation / Back Bar -->
+        <div class="map-nav-bar hidden" id="mapNavBar">
+          <button type="button" class="btn btn-sm btn-primary" id="mapBackBtn">← 이전 맵으로</button>
+          <div class="map-breadcrumb" id="mapBreadcrumb"></div>
+        </div>
+
+        <div class="canvas-wrap" id="canvasWrap">
           <canvas id="vttCanvas"></canvas>
 
           <div class="canvas-float-zoom">
@@ -161,8 +170,29 @@
             <span id="selectedTokenText"></span>
             <button type="button" class="btn btn-sm btn-danger hidden" id="deleteSelectedTokenBtn">삭제</button>
           </div>
+
+          <!-- Token Quick Action Popover (HP / Gold / Bag directly below clicked token) -->
+          <div class="token-quick-popover hidden" id="tokenQuickPopover" role="dialog" aria-label="토큰 빠른 편집"></div>
+
+          <!-- Situation Scene Overlay (Shop, Forge, Inn, etc. — no grid/tokens needed) -->
+          <div class="scene-overlay hidden" id="sceneOverlay">
+            <div class="scene-overlay-backdrop" id="sceneOverlayBg"></div>
+            <div class="scene-overlay-card">
+              <div class="scene-overlay-head">
+                <button type="button" class="btn btn-primary" id="sceneBackBtn">← 맵으로 돌아가기</button>
+                <div class="scene-overlay-titles">
+                  <span class="badge badge-gold" id="sceneOverlayTag">상황 씬</span>
+                  <h2 id="sceneOverlayTitle">상점</h2>
+                </div>
+                <button type="button" class="btn btn-sm gm-only" id="sceneEditBtn">편집</button>
+              </div>
+              <div class="scene-overlay-body" id="sceneOverlayBody"></div>
+            </div>
+          </div>
         </div>
       </section>
+
+      <div class="pane-resizer desktop-only" id="resizerRight" title="드래그하여 우측 채팅 너비 조절" aria-label="우측 채팅 너비 조절"></div>
 
       <!-- RIGHT PANEL: REALTIME CHAT, DICE LOG, QUICK DICE BAR -->
       <aside class="pane-right">
@@ -350,11 +380,91 @@
     </div>
   </div>
 
+  <!-- Interactive Spatial Bag / Inventory Modal -->
+  <div id="bagModal" class="modal-backdrop hidden">
+    <div class="modal-card bag-modal-card">
+      <div class="modal-head">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="font-size:1.25rem;">🎒</span>
+          <h3 id="bagModalTitle">모험가의 가방</h3>
+        </div>
+        <button type="button" class="btn btn-sm" data-close-modal="bagModal">닫기</button>
+      </div>
+      <div class="bag-meta-bar" id="bagMetaBar"></div>
+      <div class="bag-grid" id="bagGrid" aria-label="가방 슬롯"></div>
+      <div class="bag-add-row">
+        <input type="text" id="bagNewName" placeholder="새 아이템 이름 (예: 치유 물약)" />
+        <input type="number" id="bagNewWeight" value="1" min="0" max="20" style="width:68px;" title="무게" />
+        <input type="text" id="bagNewTags" placeholder="태그 (예: 소모품)" style="width:120px;" />
+        <button type="button" class="btn btn-primary btn-sm" id="bagAddItemBtn">+ 넣기</button>
+      </div>
+      <div class="bag-preset-row" id="bagPresetRow"></div>
+    </div>
+  </div>
+
+  <!-- Portal / Situation Scene Modal (GM) -->
+  <div id="portalModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="portalModalTitle">포탈 / 상황 씬 핀 추가</h3>
+        <button type="button" class="btn btn-sm" data-close-modal="portalModal">닫기</button>
+      </div>
+      <input type="hidden" id="portalEditId" />
+      <label class="field-stack">표시 이름 (맵 위 핀 라벨)
+        <input type="text" id="portalName" placeholder="예: 왕국 수도, 대장간, 잡화점, 던전 입구" />
+      </label>
+      <div class="form-row">
+        <label class="field-stack">연결 유형
+          <select id="portalKind">
+            <option value="map">다른 맵으로 이동 (계층 이동)</option>
+            <option value="scene">상황 씬 열기 (상점·대장간·여관 등)</option>
+          </select>
+        </label>
+        <label class="field-stack">아이콘
+          <select id="portalIcon">
+            <option value="🚪">🚪 출입구/포탈</option>
+            <option value="🏰">🏰 성/도시</option>
+            <option value="🏘">🏘 마을/구역</option>
+            <option value="🗺">🗺 지역/대륙</option>
+            <option value="🛒">🛒 상점</option>
+            <option value="⚒">⚒ 대장간</option>
+            <option value="🍺">🍺 여관/선술집</option>
+            <option value="⚔">⚔ 던전/전투</option>
+          </select>
+        </label>
+      </div>
+
+      <div id="portalTargetMapWrap">
+        <label class="field-stack">이동할 대상 맵
+          <select id="portalTargetMapId"></select>
+        </label>
+      </div>
+
+      <div id="portalSceneWrap" class="hidden">
+        <label class="field-stack">상황 씬 배경 이미지 URL (선택)
+          <input type="url" id="portalSceneImg" placeholder="https://... (비워두면 분위기 배경 자동 적용)" />
+        </label>
+        <label class="field-stack">상황 설명 / 분위기 묘사
+          <textarea id="portalSceneDesc" rows="3" placeholder="예: 화로의 뜨거운 열기와 망치 소리가 울려 퍼지는 마을 대장간입니다."></textarea>
+        </label>
+        <label class="field-stack">상점 품목 / NPC 메모 (줄바꿈 구분, 예: 롱소드 | 15골드 | 근접, +1 피해)
+          <textarea id="portalSceneItems" rows="4" placeholder="치유 물약 | 50G | HP 10 회복&#10;강철 방패 | 30G | 장갑 +1"></textarea>
+        </label>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-danger hidden" id="portalDeleteBtn">핀 삭제</button>
+        <button type="button" class="btn" data-close-modal="portalModal">취소</button>
+        <button type="button" class="btn btn-primary" id="portalSaveBtn">맵에 배치</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <!-- PeerJS (for instant code P2P mode) & App Entry -->
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
-  <script type="module" src="./js/app.js?v=vtt5"></script>
+  <script type="module" src="./js/app.js?v=vtt6"></script>
 </body>
 </html>

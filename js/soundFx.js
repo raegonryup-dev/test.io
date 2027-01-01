@@ -178,21 +178,19 @@ export function playDieStop(index = 0, isCombat = false) {
   playTone(110, 0, 0.10, 'sine', 0.13, 58);
 }
 
-/** Tekken / anime fighter critical cut-in slash & boom */
+/** Tekken / anime fighter critical cut-in slash & boom (extra-sharp steel edge) */
 export function playCriticalSlash(isMonster = false) {
   if (!enabled) return;
-  // Twin crossed sword slashes
-  playSwordSlash(isMonster, 1.25);
-  playBladeSweep(0.08, 0.26, 0.24, 2400, 10200, 1800);
-  playSteelRing(0.08, isMonster ? 2480 : 3920, 0.56, 0.10);
-  // Heavy cinematic sub drop
-  playTone(isMonster ? 110 : 132, 0.02, 0.52, 'sine', 0.28, 32);
-  playTone(isMonster ? 92 : 124, 0.03, 0.44, 'sawtooth', 0.12, 44);
-  // Piercing chord stab
-  const chord = isMonster ? [220, 261.63, 311.13, 440] : [523.25, 659.25, 783.99, 1046.5];
-  chord.forEach((f, idx) => {
-    playTone(f, 0.06 + idx * 0.028, 0.42, 'triangle', 0.11);
-  });
+  // Ultra-sharp razor blade swipe + high-frequency metallic bite
+  playSwordSlash(isMonster, 1.3);
+  playBladeSweep(0.0, 0.16, 0.28, 3200, 12400, 2600);
+  playNoiseBurst(0.01, 0.045, 0.26, 7600, 'highpass', 1.1);
+  playBladeSweep(0.075, 0.22, 0.26, 2800, 11800, 2000);
+  playSteelRing(0.01, isMonster ? 2800 : 4400, 0.42, 0.11);
+  playSteelRing(0.08, isMonster ? 3200 : 5100, 0.56, 0.10);
+  // Tight punchy sub drop
+  playTone(isMonster ? 115 : 140, 0.015, 0.44, 'sine', 0.26, 34);
+  playTone(isMonster ? 96 : 128, 0.02, 0.36, 'sawtooth', 0.10, 46);
 }
 
 /** Final outcome sting: 'critical' | 'success' | 'partial' | 'miss' | 'neutral' */

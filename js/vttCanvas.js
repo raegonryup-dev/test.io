@@ -102,88 +102,18 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
 
   function createBurstParticles(count, isCrit) {
     const list = [];
-    for (let i = 0; i < count; i += 1) {
-      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.28;
+    const n = isCrit ? Math.min(count, 26) : Math.min(count, 16);
+    for (let i = 0; i < n; i += 1) {
+      const angle = (Math.PI * 2 * i) / n + (Math.random() - 0.5) * 0.35;
       list.push({
         angle,
-        speed: (isCrit ? 1.85 : 1.3) + Math.random() * (isCrit ? 2.1 : 1.4),
-        size: (isCrit ? 4.2 : 3.0) + Math.random() * 4.5,
-        delay: Math.random() * 0.16,
-        spin: (Math.random() - 0.5) * 6,
-        kind: i % 3 === 0 ? 'diamond' : 'spark',
+        startDist: (isCrit ? 4.4 : 3.4) + Math.random() * (isCrit ? 3.2 : 2.2),
+        swirl: (Math.random() - 0.5) * 1.1,
+        size: (isCrit ? 2.6 : 2.0) + Math.random() * 2.2,
+        delay: Math.random() * 0.22,
       });
     }
     return list;
-  }
-
-  function drawCurvedWing(side, unfold, span, primary, secondary, core) {
-    if (unfold <= 0.01) return;
-    ctx.save();
-    ctx.scale(side, 1);
-    const baseAngle = -0.28 + unfold * 0.42;
-    ctx.rotate(baseAngle);
-
-    const feathers = [
-      { ox: 0.72, oy: -0.26, len: 2.05, w: 0.36, rot: -0.52, delay: 0.0 },
-      { ox: 0.74, oy: -0.06, len: 1.85, w: 0.32, rot: -0.22, delay: 0.06 },
-      { ox: 0.70, oy: 0.12, len: 1.56, w: 0.28, rot: 0.08, delay: 0.12 },
-      { ox: 0.62, oy: 0.28, len: 1.24, w: 0.24, rot: 0.36, delay: 0.18 },
-      { ox: 0.50, oy: 0.40, len: 0.92, w: 0.20, rot: 0.62, delay: 0.24 },
-    ];
-
-    for (const f of feathers) {
-      const fu = clamp((unfold - f.delay) / (1 - f.delay), 0, 1);
-      if (fu <= 0.01) continue;
-      const e = easeOutBack(fu);
-      ctx.save();
-      ctx.translate(span * f.ox, span * f.oy);
-      ctx.rotate(f.rot * fu);
-      const fl = span * f.len * Math.max(0.05, e);
-      const fw = span * f.w * (0.45 + 0.55 * fu);
-
-      // Outer energy feather silhouette (curved Bezier blade)
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.quadraticCurveTo(fl * 0.48, -fw * 1.15, fl, -fw * 0.18);
-      ctx.quadraticCurveTo(fl * 0.58, fw * 0.72, 0, fw * 0.22);
-      ctx.closePath();
-
-      const grad = ctx.createLinearGradient(0, 0, fl, 0);
-      grad.addColorStop(0, primary);
-      grad.addColorStop(0.55, secondary);
-      grad.addColorStop(1, core);
-      ctx.fillStyle = grad;
-      ctx.fill();
-
-      // Inner luminous rib highlight (no shadowBlur!)
-      ctx.beginPath();
-      ctx.moveTo(fl * 0.08, 0);
-      ctx.quadraticCurveTo(fl * 0.52, -fw * 0.35, fl * 0.92, -fw * 0.12);
-      ctx.strokeStyle = core;
-      ctx.lineWidth = Math.max(1.2, span * 0.045);
-      ctx.stroke();
-
-      ctx.restore();
-    }
-    ctx.restore();
-  }
-
-  function drawPolygonRing(radius, sides, lineWidth, strokeStyle, dash) {
-    ctx.save();
-    if (dash) ctx.setLineDash(dash);
-    ctx.beginPath();
-    for (let i = 0; i < sides; i += 1) {
-      const a = (Math.PI * 2 * i) / sides;
-      const px = Math.cos(a) * radius;
-      const py = Math.sin(a) * radius;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-    ctx.strokeStyle = strokeStyle;
-    ctx.lineWidth = lineWidth;
-    ctx.stroke();
-    ctx.restore();
   }
 
   function drawTokenRankUpEffect(r, fx, nowMs) {
@@ -191,141 +121,61 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
     const isCrit = fx.kind === 'critical';
     const isMon = Boolean(fx.isMonster);
 
-    const primary = isMon ? '#ef4444' : (isCrit ? '#f59e0b' : '#0ea5e9');
-    const secondary = isMon ? '#fb7185' : (isCrit ? '#fde047' : '#38bdf8');
-    const core = '#fffef7';
-    const bloomRgba = isMon
-      ? 'rgba(239, 68, 68, 0.52)'
-      : (isCrit ? 'rgba(246, 207, 107, 0.56)' : 'rgba(56, 189, 248, 0.46)');
+    const primary = isMon ? '#f87171' : (isCrit ? '#f6cf6b' : '#7dd3fc');
+    const core = '#fffdf5';
 
-    // Envelope: explosive unfold (0..0.32), lock-in crest hold (0.32..0.64), smooth retract (0.64..1.0)
-    const unfold = t < 0.32
-      ? easeOutCubic(t / 0.32)
-      : (t < 0.64 ? 1.0 : Math.max(0, 1 - easeOutCubic((t - 0.64) / 0.36)));
-    const alpha = t < 0.10
-      ? t / 0.10
-      : (t < 0.70 ? 1.0 : Math.max(0, 1 - (t - 0.70) / 0.30));
-    const crestFlash = t >= 0.28 && t <= 0.56 ? Math.sin(((t - 0.28) / 0.28) * Math.PI) : 0;
-
+    // Phase 1 (0..0.52): Energy streaks from the cut-in converge inward into the token
+    // Phase 2 (0.42..1.0): Subtle soft ring glow that slowly fades back to normal
     ctx.save();
-    ctx.globalAlpha = alpha;
     ctx.globalCompositeOperation = 'lighter';
 
-    // 1. Multi-layer additive radial bloom (replaces expensive shadowBlur at 60fps)
-    const bloomR = r * (2.2 + unfold * (isCrit ? 1.9 : 1.2) + crestFlash * 0.6);
-    const bloom = ctx.createRadialGradient(0, 0, r * 0.25, 0, 0, bloomR);
-    bloom.addColorStop(0, core);
-    bloom.addColorStop(0.28, bloomRgba);
-    bloom.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = bloom;
-    ctx.beginPath();
-    ctx.arc(0, 0, bloomR, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 2. Rotating radiant light beams (18 beams on crit, 10 on combat)
-    const rayCount = isCrit ? 18 : 10;
-    const rayOuter = r * (1.5 + easeOutCubic(Math.min(1, t * 1.5)) * (isCrit ? 2.5 : 1.65));
-    ctx.save();
-    ctx.rotate(t * (isCrit ? 1.8 : 1.0));
-    for (let i = 0; i < rayCount; i += 1) {
-      const a = (Math.PI * 2 * i) / rayCount;
-      const len = i % 2 === 0 ? rayOuter : rayOuter * 0.74;
-      const w = (i % 2 === 0 ? 0.055 : 0.03) * (1 - t * 0.45);
-      ctx.beginPath();
-      ctx.moveTo(Math.cos(a) * r * 0.55, Math.sin(a) * r * 0.55);
-      ctx.lineTo(Math.cos(a - w) * len, Math.sin(a - w) * len);
-      ctx.lineTo(Math.cos(a + w) * len, Math.sin(a + w) * len);
-      ctx.closePath();
-      ctx.fillStyle = i % 2 === 0 ? secondary : primary;
-      ctx.globalAlpha = alpha * (0.45 + 0.35 * crestFlash);
-      ctx.fill();
-    }
-    ctx.restore();
-    ctx.globalAlpha = alpha;
-
-    // 3. Curved 5-feather LoL-style rank-up wings
-    if (isCrit || fx.kind === 'combat') {
-      const wingSpan = r * (isCrit ? 1.15 : 0.88);
-      drawCurvedWing(-1, unfold, wingSpan, primary, secondary, core);
-      drawCurvedWing(1, unfold, wingSpan, primary, secondary, core);
-    }
-
-    // 4. Triple counter-rotating geometric rune/emblem rings
-    ctx.save();
-    ctx.rotate(-t * 2.4);
-    drawPolygonRing(r * (1.25 + 0.32 * unfold), 6, 2.8 + crestFlash * 2.2, secondary, null);
-    ctx.restore();
-
-    ctx.save();
-    ctx.rotate(t * 3.1);
-    drawPolygonRing(r * (1.52 + 0.42 * unfold), 8, 2.0 + crestFlash * 1.4, primary, [10, 6]);
-    ctx.restore();
-
-    if (isCrit) {
-      ctx.save();
-      ctx.rotate(-t * 1.4);
-      ctx.beginPath();
-      ctx.setLineDash([4, 8]);
-      ctx.arc(0, 0, r * (1.88 + 0.35 * unfold), 0, Math.PI * 2);
-      ctx.strokeStyle = core;
-      ctx.lineWidth = 1.6;
-      ctx.globalAlpha = alpha * 0.65;
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 5. Twin expanding shockwave rings on lock-in
-    if (t >= 0.24) {
-      const wave1 = clamp((t - 0.24) / 0.42, 0, 1);
-      if (wave1 < 1) {
-        const e1 = easeOutCubic(wave1);
-        ctx.beginPath();
-        ctx.arc(0, 0, r * (1.0 + e1 * (isCrit ? 2.9 : 2.1)), 0, Math.PI * 2);
-        ctx.strokeStyle = core;
-        ctx.lineWidth = (1 - wave1) * 6.5;
-        ctx.globalAlpha = alpha * (1 - wave1) * 0.92;
-        ctx.stroke();
-      }
-      const wave2 = clamp((t - 0.34) / 0.44, 0, 1);
-      if (wave2 > 0 && wave2 < 1) {
-        const e2 = easeOutCubic(wave2);
-        ctx.beginPath();
-        ctx.arc(0, 0, r * (0.95 + e2 * (isCrit ? 2.4 : 1.7)), 0, Math.PI * 2);
-        ctx.strokeStyle = secondary;
-        ctx.lineWidth = (1 - wave2) * 4.2;
-        ctx.globalAlpha = alpha * (1 - wave2) * 0.85;
-        ctx.stroke();
-      }
-    }
-
-    // 6. Burst diamond & spark particles
     const particles = fx.particles || [];
     for (const p of particles) {
-      const pt = clamp((t - p.delay) / 0.72, 0, 1);
+      const pt = clamp((t - p.delay) / 0.44, 0, 1);
       if (pt <= 0 || pt >= 1) continue;
-      const dist = r * (0.9 + easeOutCubic(pt) * p.speed * 1.65);
-      const px = Math.cos(p.angle) * dist;
-      const py = Math.sin(p.angle) * dist;
-      const ps = p.size * (1 - pt * 0.75);
-      ctx.save();
-      ctx.translate(px, py);
-      ctx.rotate(p.angle + pt * p.spin);
-      ctx.globalAlpha = alpha * (1 - pt) * 0.95;
-      ctx.fillStyle = p.kind === 'diamond' ? core : secondary;
+      // Accelerate inward (easeInCubic) so energy visibly gets sucked into the token
+      const easeIn = pt * pt * pt;
+      const dist = r * (p.startDist * (1 - easeIn) + 0.55 * easeIn);
+      const prevDist = r * (p.startDist * (1 - Math.max(0, easeIn - 0.14)) + 0.55 * Math.max(0, easeIn - 0.14));
+      const ang = p.angle + p.swirl * (1 - easeIn);
+      const prevAng = p.angle + p.swirl * (1 - Math.max(0, easeIn - 0.14));
+
+      const x = Math.cos(ang) * dist;
+      const y = Math.sin(ang) * dist;
+      const px = Math.cos(prevAng) * prevDist;
+      const py = Math.sin(prevAng) * prevDist;
+
+      const pAlpha = Math.sin(pt * Math.PI) * 0.85;
+      ctx.globalAlpha = pAlpha;
+      ctx.strokeStyle = primary;
+      ctx.lineWidth = p.size * (1 - pt * 0.35);
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      if (p.kind === 'diamond') {
-        ctx.moveTo(0, -ps * 1.3);
-        ctx.lineTo(ps * 0.7, 0);
-        ctx.lineTo(0, ps * 1.3);
-        ctx.lineTo(-ps * 0.7, 0);
-      } else {
-        ctx.moveTo(ps * 1.6, 0);
-        ctx.lineTo(-ps * 1.2, -ps * 0.45);
-        ctx.lineTo(-ps * 1.2, ps * 0.45);
-      }
-      ctx.closePath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+
+      ctx.fillStyle = core;
+      ctx.beginPath();
+      ctx.arc(x, y, p.size * 0.55, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
+    }
+
+    // Subtle soft ambient rim behind token as energy settles (0.36..1.0)
+    if (t >= 0.34) {
+      const settleT = clamp((t - 0.34) / 0.66, 0, 1);
+      const glowEnv = settleT < 0.28
+        ? easeOutCubic(settleT / 0.28)
+        : Math.max(0, 1 - easeOutCubic((settleT - 0.28) / 0.72));
+      const rimR = r * (1.28 + 0.14 * glowEnv);
+      const grad = ctx.createRadialGradient(0, 0, r * 0.85, 0, 0, rimR);
+      grad.addColorStop(0, isMon ? 'rgba(248, 113, 113, 0.42)' : (isCrit ? 'rgba(246, 207, 107, 0.44)' : 'rgba(125, 211, 252, 0.36)'));
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.globalAlpha = glowEnv * 0.85;
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, rimR, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     ctx.restore();
@@ -335,44 +185,35 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
     const t = clamp((nowMs - fx.startAt) / fx.duration, 0, 1);
     const isCrit = fx.kind === 'critical';
     const isMon = Boolean(fx.isMonster);
-    const flare = t >= 0.24 && t <= 0.58 ? Math.sin(((t - 0.24) / 0.34) * Math.PI) : 0;
-    if (flare <= 0.01) return;
 
-    const accent = isMon ? '#fca5a5' : (isCrit ? '#fef08a' : '#bae6fd');
+    // Subtle, passive color shift on the token face that gently fades in and slowly returns to original
+    if (t < 0.32) return;
+    const shiftT = clamp((t - 0.32) / 0.68, 0, 1);
+    const env = shiftT < 0.26
+      ? easeOutCubic(shiftT / 0.26)
+      : Math.max(0, 1 - easeOutCubic((shiftT - 0.26) / 0.74));
+    if (env <= 0.01) return;
+
+    const tint = isMon
+      ? 'rgba(239, 68, 68, 0.34)'
+      : (isCrit ? 'rgba(246, 207, 107, 0.32)' : 'rgba(96, 165, 250, 0.26)');
+    const rim = isMon ? '#fca5a5' : (isCrit ? '#fde68a' : '#bae6fd');
 
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-
-    // Crisp face flash
-    ctx.globalAlpha = flare * (isCrit ? 0.62 : 0.42);
-    ctx.fillStyle = '#ffffff';
+    // Soft translucent color tint over token circle
+    ctx.globalAlpha = env;
+    ctx.fillStyle = tint;
     ctx.beginPath();
-    ctx.arc(0, 0, r * 0.98, 0, Math.PI * 2);
+    ctx.arc(0, 0, r - 2, 0, Math.PI * 2);
     ctx.fill();
 
-    // Anamorphic horizontal + vertical lens flare blades
-    const hLen = r * (isCrit ? 3.8 : 2.6) * flare;
-    const hThick = Math.max(2, r * 0.14 * flare);
-    ctx.globalAlpha = flare * 0.9;
-    const hGrad = ctx.createLinearGradient(-hLen, 0, hLen, 0);
-    hGrad.addColorStop(0, 'rgba(255,255,255,0)');
-    hGrad.addColorStop(0.35, accent);
-    hGrad.addColorStop(0.5, '#ffffff');
-    hGrad.addColorStop(0.65, accent);
-    hGrad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = hGrad;
+    // Thin, restrained luminous ring
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 2.2;
+    ctx.globalAlpha = env * 0.82;
     ctx.beginPath();
-    ctx.ellipse(0, 0, hLen, hThick, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    if (isCrit) {
-      const vLen = r * 2.2 * flare;
-      const vThick = Math.max(1.5, r * 0.1 * flare);
-      ctx.beginPath();
-      ctx.ellipse(0, 0, vThick, vLen, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
+    ctx.arc(0, 0, r + 1.5, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -547,6 +388,60 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
     ctx.lineWidth = Math.max(2, 2.5 / zoom);
     ctx.strokeRect(0, 0, w, h);
 
+    // Interactive Portal / Situation Scene Pins
+    const portals = Array.isArray(state.map?.portals) ? state.map.portals : [];
+    for (const pt of portals) {
+      const px = pt.id === dragPortalId && dragPortalPos ? dragPortalPos.x : (Number(pt.x) || 200);
+      const py = pt.id === dragPortalId && dragPortalPos ? dragPortalPos.y : (Number(pt.y) || 200);
+      const pr = 26;
+      const isScene = pt.kind === 'scene';
+      const pinColor = isScene ? '#e0a52c' : '#2dd4bf';
+      const bgFill = isScene ? 'rgba(42, 30, 12, 0.92)' : 'rgba(12, 36, 40, 0.92)';
+
+      ctx.save();
+      ctx.translate(px, py);
+
+      // Outer luminous ring
+      ctx.beginPath();
+      ctx.arc(0, 0, pr + 4, 0, Math.PI * 2);
+      ctx.strokeStyle = isScene ? 'rgba(224, 165, 44, 0.45)' : 'rgba(45, 212, 191, 0.45)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      // Pin disc
+      ctx.beginPath();
+      ctx.arc(0, 0, pr, 0, Math.PI * 2);
+      ctx.fillStyle = bgFill;
+      ctx.fill();
+      ctx.strokeStyle = pinColor;
+      ctx.lineWidth = 2.8;
+      ctx.stroke();
+
+      // Icon
+      ctx.font = '20px -apple-system, BlinkMacSystemFont, "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(pt.icon || (isScene ? '🛒' : '🚪'), 0, 1);
+
+      // Label pill below pin
+      const pLabel = String(pt.name || (isScene ? '상황 씬' : '포탈')).slice(0, 18);
+      ctx.font = '800 12px -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif';
+      const tw = ctx.measureText(pLabel).width;
+      const pw = tw + 14;
+      const ph = 20;
+      const ly = pr + 6;
+      ctx.fillStyle = 'rgba(12, 15, 20, 0.9)';
+      drawRoundedRect(-pw / 2, ly, pw, ph, 6);
+      ctx.fill();
+      ctx.strokeStyle = pinColor;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = '#fff9eb';
+      ctx.fillText(pLabel, 0, ly + ph / 2 + 0.5);
+
+      ctx.restore();
+    }
+
     // Tokens
     const nowMs = performance.now();
     const tokens = getVisibleTokens();
@@ -698,16 +593,44 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
     return Math.round((val - gridSize / 2) / gridSize) * gridSize + gridSize / 2;
   }
 
+  let dragPortalId = null;
+  let dragPortalPos = null;
+  let pointerDownScreen = null;
+  let pointerDownToken = null;
+  let pointerDownPortal = null;
+
+  function worldToScreen(wx, wy) {
+    return {
+      x: (wx - camX) * zoom + width / 2,
+      y: (wy - camY) * zoom + height / 2,
+    };
+  }
+
+  function hitTestPortal(wx, wy) {
+    const portals = Array.isArray(state.map?.portals) ? state.map.portals : [];
+    for (let i = portals.length - 1; i >= 0; i -= 1) {
+      const pt = portals[i];
+      const dx = wx - (Number(pt.x) || 0);
+      const dy = wy - (Number(pt.y) || 0);
+      if (Math.hypot(dx, dy) <= 30) return pt;
+    }
+    return null;
+  }
+
   function onPointerDown(e) {
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1) return;
     canvasEl.setPointerCapture?.(e.pointerId);
     const p = pointerLocal(e);
     activePointers.set(e.pointerId, p);
+    pointerDownScreen = { x: p.x, y: p.y };
+    pointerDownToken = null;
+    pointerDownPortal = null;
 
     if (activePointers.size === 2) {
-      // Cancel any single-finger drag and begin pinch zoom
       dragTokenId = null;
       dragLocalPos = null;
+      dragPortalId = null;
+      dragPortalPos = null;
       panAnchor = null;
       const pts = Array.from(activePointers.values());
       const dx = pts[1].x - pts[0].x;
@@ -727,6 +650,7 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
     const hit = e.button === 1 ? null : hitTestToken(wPt.x, wPt.y);
 
     if (hit) {
+      pointerDownToken = hit;
       callbacks.onTokenSelect?.(hit);
       if (canMoveToken(hit)) {
         dragTokenId = hit.id;
@@ -737,10 +661,22 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
         scheduleRender();
         return;
       } else {
-        // Not allowed to move — notify cleanly, allow panning instead
         callbacks.onPermissionDenied?.(hit);
       }
     } else {
+      const hitPortal = e.button === 1 ? null : hitTestPortal(wPt.x, wPt.y);
+      if (hitPortal) {
+        pointerDownPortal = hitPortal;
+        callbacks.onTokenSelect?.(null);
+        if (state.role === 'gm') {
+          dragPortalId = hitPortal.id;
+          dragPortalPos = { x: Number(hitPortal.x) || 0, y: Number(hitPortal.y) || 0 };
+          dragOffset = { x: dragPortalPos.x - wPt.x, y: dragPortalPos.y - wPt.y };
+          canvasEl.style.cursor = 'grabbing';
+          scheduleRender();
+        }
+        return;
+      }
       callbacks.onTokenSelect?.(null);
     }
 
@@ -781,6 +717,17 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       return;
     }
 
+    if (dragPortalId && dragPortalPos) {
+      const wPt = screenToWorld(p.x, p.y);
+      const bounds = getMapBounds();
+      dragPortalPos = {
+        x: clamp(wPt.x + dragOffset.x, 30, bounds.w - 30),
+        y: clamp(wPt.y + dragOffset.y, 30, bounds.h - 30),
+      };
+      scheduleRender();
+      return;
+    }
+
     if (panAnchor) {
       camX = panAnchor.camX - (p.x - panAnchor.ptrX) / zoom;
       camY = panAnchor.camY - (p.y - panAnchor.ptrY) / zoom;
@@ -788,11 +735,18 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
     } else if (e.pointerType === 'mouse') {
       const wPt = screenToWorld(p.x, p.y);
       const hit = hitTestToken(wPt.x, wPt.y);
-      canvasEl.style.cursor = hit ? (canMoveToken(hit) ? 'grab' : 'pointer') : 'default';
+      if (hit) {
+        canvasEl.style.cursor = canMoveToken(hit) ? 'grab' : 'pointer';
+      } else {
+        const hitP = hitTestPortal(wPt.x, wPt.y);
+        canvasEl.style.cursor = hitP ? 'pointer' : 'default';
+      }
     }
   }
 
   function onPointerUp(e) {
+    const p = pointerLocal(e);
+    const movedDist = pointerDownScreen ? Math.hypot(p.x - pointerDownScreen.x, p.y - pointerDownScreen.y) : 999;
     activePointers.delete(e.pointerId);
     if (activePointers.size < 2) pinchState = null;
 
@@ -804,13 +758,60 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       dragTokenId = null;
       dragLocalPos = null;
       canvasEl.style.cursor = 'default';
-      callbacks.onTokenMove?.(tid, finalX, finalY, true);
+      if (movedDist >= 6) {
+        callbacks.onTokenMove?.(tid, finalX, finalY, true);
+      } else if (pointerDownToken) {
+        const sp = worldToScreen(Number(pointerDownToken.x) || 0, (Number(pointerDownToken.y) || 0) + tokenRadius(pointerDownToken) + 14);
+        callbacks.onTokenQuickOpen?.(pointerDownToken, sp);
+      }
       scheduleRender();
+    } else if (movedDist < 6 && pointerDownToken) {
+      const sp = worldToScreen(Number(pointerDownToken.x) || 0, (Number(pointerDownToken.y) || 0) + tokenRadius(pointerDownToken) + 14);
+      callbacks.onTokenQuickOpen?.(pointerDownToken, sp);
     }
+
+    if (dragPortalId && dragPortalPos) {
+      const pid = dragPortalId;
+      const fx = Math.round(dragPortalPos.x);
+      const fy = Math.round(dragPortalPos.y);
+      dragPortalId = null;
+      dragPortalPos = null;
+      canvasEl.style.cursor = 'default';
+      if (movedDist >= 6) {
+        callbacks.onPortalMove?.(pid, fx, fy);
+      } else if (pointerDownPortal) {
+        callbacks.onPortalClick?.(pointerDownPortal);
+      }
+      scheduleRender();
+    } else if (movedDist < 6 && pointerDownPortal) {
+      callbacks.onPortalClick?.(pointerDownPortal);
+    }
+
+    pointerDownScreen = null;
+    pointerDownToken = null;
+    pointerDownPortal = null;
 
     if (activePointers.size === 0) {
       panAnchor = null;
       canvasEl.style.cursor = 'default';
+    }
+  }
+
+  function onContextMenu(e) {
+    const p = pointerLocal(e);
+    const wPt = screenToWorld(p.x, p.y);
+    const hitTok = hitTestToken(wPt.x, wPt.y);
+    if (hitTok) {
+      e.preventDefault();
+      callbacks.onTokenSelect?.(hitTok);
+      const sp = worldToScreen(Number(hitTok.x) || 0, (Number(hitTok.y) || 0) + tokenRadius(hitTok) + 14);
+      callbacks.onTokenQuickOpen?.(hitTok, sp);
+      return;
+    }
+    const hitP = hitTestPortal(wPt.x, wPt.y);
+    if (hitP && state.role === 'gm') {
+      e.preventDefault();
+      callbacks.onPortalEdit?.(hitP);
     }
   }
 
@@ -829,6 +830,7 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', onPointerUp);
+  canvasEl.addEventListener('contextmenu', onContextMenu);
   canvasEl.addEventListener('wheel', onWheel, { passive: false });
 
   let ro = null;
@@ -854,6 +856,8 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       scheduleRender();
     },
     resetView,
+    resize,
+    worldToScreen,
     getViewportCenterWorld() {
       const bounds = getMapBounds();
       return {
@@ -869,10 +873,10 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       const isCrit = (opts.kind || 'critical') === 'critical';
       tokenEffects.set(tokenId, {
         startAt: performance.now(),
-        duration: Number(opts.duration) || (isCrit ? 2400 : 1850),
+        duration: Number(opts.duration) || (isCrit ? 2200 : 1700),
         kind: opts.kind || 'critical',
         isMonster: Boolean(opts.isMonster),
-        particles: createBurstParticles(isCrit ? 34 : 20, isCrit),
+        particles: createBurstParticles(isCrit ? 26 : 16, isCrit),
       });
       scheduleRender();
     },
@@ -882,6 +886,7 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
+      canvasEl.removeEventListener('contextmenu', onContextMenu);
       canvasEl.removeEventListener('wheel', onWheel);
       ro?.disconnect();
     },
