@@ -13,6 +13,7 @@
         "isOpen": { "type": "boolean", "description": "Whether new players may self-join via the invite link" },
         "archived": { "type": "boolean", "description": "Soft-archive flag (client session deletion disabled)" },
         "activeMapId": { "type": "string", "maxLength": 140, "pattern": "^[A-Za-z0-9_-]{1,140}$" },
+        "impactMode": { "type": "boolean", "description": "GM-controlled cinematic dice and critical cut-in mode" },
         "createdAt": { "type": "timestamp" },
         "updatedAt": { "type": "timestamp" }
       },

@@ -96,6 +96,7 @@ function getBestWeaponDamageBonus(char) {
 }
 
 let activeMovePickerId = null;
+let classGuideOpen = false;
 
 /**
  * Render the interactive character sheet into containerEl.
@@ -376,7 +377,60 @@ export function renderCharacterSheet(containerEl, ctx) {
   containerEl.querySelector('#cs-class')?.addEventListener('change', (e) => {
     const cl = rulesData?.classesById?.[e.target.value];
     if (!cl) return;
+    classGuideOpen = true;
     saveChar({ classId: cl.id, className: cl.name }, true);
+  });
+
+  containerEl.querySelector('#cs-class-guide')?.addEventListener('toggle', (e) => {
+    classGuideOpen = Boolean(e.currentTarget.open);
+  });
+
+  containerEl.querySelectorAll('[data-guide-move]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mvId = btn.dataset.guideMove;
+      const pool = btn.dataset.guidePool === 'adv' ? advMoves : startMoves;
+      const mv = pool.find((m) => m.id === mvId);
+      if (!mv) return;
+      const curMoves = char.moves || [];
+      const exists = curMoves.some((m) => m.id === mv.id);
+      if (exists) {
+        saveChar({ moves: curMoves.filter((m) => m.id !== mv.id) }, true);
+      } else {
+        if (curMoves.length >= 10) {
+          alert('액션은 최대 10개까지 보유할 수 있습니다.');
+          return;
+        }
+        saveChar({ moves: [...curMoves, structuredClone(mv)] }, true);
+      }
+    });
+  });
+
+  containerEl.querySelectorAll('[data-guide-gear]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const item = rulesData?.itemsById?.[btn.dataset.guideGear];
+      if (!item) return;
+      const curInv = char.inventory || [];
+      if (curInv.length >= 12) {
+        alert('장비는 최대 12개까지 소지할 수 있습니다.');
+        return;
+      }
+      const nextInv = [
+        ...curInv,
+        {
+          id: `${item.id}_${Date.now()}`,
+          name: item.name,
+          weight: Number(item.weight) || 0,
+          tags: Array.isArray(item.tags) ? [...item.tags] : [],
+          armor_bonus: Number(item.armor_bonus) || 0,
+          damage_bonus: Number(item.damage_bonus) || 0,
+          equipped: (Number(item.armor_bonus) || 0) > 0 || (Number(item.damage_bonus) || 0) > 0,
+        },
+      ];
+      const nextArmor = char.armorManualOverride !== null && char.armorManualOverride !== undefined
+        ? char.armor
+        : nextInv.reduce((sum, it) => sum + (it.equipped ? (Number(it.armor_bonus) || 0) : 0), 0);
+      saveChar({ inventory: nextInv, armor: nextArmor }, true);
+    });
   });
 
   containerEl.querySelector('#cs-apply-class')?.addEventListener('click', () => {

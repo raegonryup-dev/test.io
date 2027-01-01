@@ -104,11 +104,14 @@
       <div class="topbar-left">
         <button type="button" class="btn btn-sm desktop-only" id="toggleLeftBtn" title="좌측 패널 접기/펼치기">패널</button>
         <span class="room-title" id="topbarTitle">세션</span>
-        <button type="button" class="room-code-chip" id="topbarCodeBtn" title="초대 링크 복사">DW-0000</button>
+        <button type="button" class="room-code-chip" id="topbarCodeBtn" title="방 코드만 복사">DW-0000</button>
+        <button type="button" class="btn btn-sm desktop-only" id="topbarLinkBtn" title="초대 링크 복사">초대 링크</button>
         <span class="badge badge-neutral" id="topbarRoleBadge">플레이어</span>
         <span class="conn-indicator desktop-only" id="topbarConnState">준비 중</span>
       </div>
       <div class="topbar-right">
+        <button type="button" class="btn btn-sm gm-only" id="impactModeBtn" title="GM 전용: 켜면 모든 참가자 화면에 주사위/대성공 시네마틱 연출이 재생됩니다">임팩트 OFF</button>
+        <button type="button" class="btn btn-sm" id="soundToggleBtn" title="효과음 켜기/끄기">🔊 효과음</button>
         <button type="button" class="btn btn-sm desktop-only" id="exportMdBtn">내보내기 (.md)</button>
         <button type="button" class="btn btn-sm desktop-only" id="exportTxtBtn">텍스트 (.txt)</button>
         <button type="button" class="btn btn-sm" id="vttThemeBtn">라이트</button>
@@ -195,6 +198,7 @@
           <div class="text-muted">방 코드: <strong id="mobInfoCode" class="tabular"></strong></div>
           <div class="text-muted" id="mobInfoConn">준비 중</div>
           <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
+            <button type="button" class="btn btn-sm touch-btn" id="mobCopyCodeBtn">코드 복사</button>
             <button type="button" class="btn btn-sm btn-primary touch-btn" id="mobCopyInviteBtn">초대 링크 복사</button>
             <button type="button" class="btn btn-sm touch-btn" id="mobExportMdBtn">.md 내보내기</button>
             <button type="button" class="btn btn-sm touch-btn" id="mobExportTxtBtn">.txt 내보내기</button>

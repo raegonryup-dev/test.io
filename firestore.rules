@@ -292,7 +292,7 @@ service cloud.firestore {
 
     function isValidSession(data) {
       return hasRequiredFields(['code', 'title', 'ruleset', 'gmUid', 'memberIds', 'isOpen', 'archived', 'activeMapId', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['code', 'title', 'ruleset', 'gmUid', 'memberIds', 'isOpen', 'archived', 'activeMapId', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['code', 'title', 'ruleset', 'gmUid', 'memberIds', 'isOpen', 'archived', 'activeMapId', 'impactMode', 'createdAt', 'updatedAt'])
         && isValidSessionId(data.code)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
         && data.ruleset in ['dungeon_world', 'dnd5e', 'free']
@@ -302,6 +302,7 @@ service cloud.firestore {
         && data.isOpen is bool
         && data.archived is bool
         && isSafeDocId(data.activeMapId)
+        && (!('impactMode' in data) || data.impactMode is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }

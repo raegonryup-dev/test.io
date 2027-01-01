@@ -7,10 +7,17 @@ import { renderMonsterTracker, calculateArmorDamage } from './monsterTracker.js'
 import { buildSessionMarkdown, buildSessionText, downloadTextFile } from './exporter.js';
 import { createFirebaseAdapter } from './realtimeFirebase.js';
 import { createP2PAdapter } from './realtimeP2P.js';
+import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound } from './soundFx.js';
+import { enqueueImpactRoll } from './impactOverlay.js';
 
 const THEME_KEY = 'vtt_theme_v1';
 const NICK_KEY = 'vtt_nick_v1';
 const MODE_KEY = 'vtt_conn_mode_v1';
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
+  window.addEventListener('keydown', unlockAudio, { once: true, passive: true });
+}
 
 function esc(str) {
   return String(str ?? '').replace(/[&<>"']/g, (c) => ({
@@ -56,6 +63,8 @@ let selectedCharId = null;
 let selectedTokenId = null;
 let targetMonsterId = null;
 const appliedDamageMsgIds = new Set();
+const seenMessageIds = new Set();
+let messagesHydrated = false;
 let editingMapId = null;
 let mapModalImgDataUrl = '';
 let rulesFilterTab = 'basicMoves';
@@ -338,6 +347,8 @@ async function handleCreateSession() {
     selectedTokenId = null;
     targetMonsterId = null;
     appliedDamageMsgIds.clear();
+    seenMessageIds.clear();
+    messagesHydrated = false;
     showVttView();
     showToast(`세션 [${res.code}] 생성 완료`);
   } catch (err) {
@@ -349,6 +360,8 @@ async function enterP2PExistingSession(sessionId) {
   const nick = document.getElementById('createNickInput').value.trim() || localStorage.getItem(NICK_KEY) || 'GM';
   try {
     const res = await p2pAdapter.createSession({ existingSessionId: sessionId, nickname: nick }, onRoomUpdate, setConnStatus);
+    seenMessageIds.clear();
+    messagesHydrated = false;
     showVttView();
     showToast(`세션 [${res.code}] 재입장`);
   } catch (err) {
@@ -373,6 +386,8 @@ async function handleJoinSession(codeOverride = null, nickOverride = null) {
     selectedTokenId = null;
     targetMonsterId = null;
     appliedDamageMsgIds.clear();
+    seenMessageIds.clear();
+    messagesHydrated = false;
     showVttView();
     showToast(`세션 [${res.code}] 입장 완료`);
   } catch (err) {
@@ -386,9 +401,19 @@ document.getElementById('joinSessionBtn').addEventListener('click', () => handle
 document.getElementById('leaveSessionBtn').addEventListener('click', () => {
   adapter.leaveSession();
   appliedDamageMsgIds.clear();
+  seenMessageIds.clear();
+  messagesHydrated = false;
   roomState = { session: null, members: [], maps: [], tokens: [], characters: [], monsters: [], messages: [], isGm: false, role: 'player' };
   showLobbyView();
 });
+
+function copyRoomCode() {
+  const code = roomState.session?.code || roomState.session?.id;
+  if (!code) return;
+  navigator.clipboard?.writeText(code)
+    .then(() => showToast(`방 코드만 복사되었습니다: ${code}`))
+    .catch(() => prompt('아래 방 코드를 복사하세요:', code));
+}
 
 function copyInviteLink() {
   const code = roomState.session?.code || roomState.session?.id;
@@ -400,8 +425,33 @@ function copyInviteLink() {
     .then(() => showToast(`초대 링크가 복사되었습니다 (${code})`))
     .catch(() => prompt('아래 초대 링크를 복사하세요:', url.toString()));
 }
-document.getElementById('topbarCodeBtn').addEventListener('click', copyInviteLink);
+document.getElementById('topbarCodeBtn').addEventListener('click', copyRoomCode);
+document.getElementById('mobCopyCodeBtn')?.addEventListener('click', copyRoomCode);
+document.getElementById('topbarLinkBtn')?.addEventListener('click', copyInviteLink);
 document.getElementById('mobCopyInviteBtn').addEventListener('click', copyInviteLink);
+
+function refreshSoundBtn() {
+  const btn = document.getElementById('soundToggleBtn');
+  if (!btn) return;
+  const on = isSoundEnabled();
+  btn.textContent = on ? '🔊 효과음' : '🔇 음소거';
+}
+document.getElementById('soundToggleBtn')?.addEventListener('click', () => {
+  const next = setSoundEnabled(!isSoundEnabled());
+  refreshSoundBtn();
+  showToast(next ? '효과음이 켜졌습니다.' : '효과음이 꺼졌습니다.');
+});
+
+document.getElementById('impactModeBtn')?.addEventListener('click', async () => {
+  if (!roomState.isGm) return;
+  const next = !Boolean(roomState.session?.impactMode);
+  try {
+    await adapter.setImpactMode?.(next);
+    showToast(next ? '임팩트 모드 ON (모든 참가자 시네마틱 연출)' : '임팩트 모드 OFF');
+  } catch (err) {
+    showToast(`임팩트 모드 전환 실패: ${err.message}`);
+  }
+});
 
 // Export actions
 function doExport(kind) {
@@ -1208,6 +1258,13 @@ function renderSessionInfo() {
   document.getElementById('topbarCodeBtn').textContent = s.code || s.id;
   document.getElementById('topbarRoleBadge').textContent = roomState.isGm ? 'GM' : '플레이어';
 
+  const impactBtn = document.getElementById('impactModeBtn');
+  if (impactBtn) {
+    const on = Boolean(s.impactMode);
+    impactBtn.textContent = on ? '⚡ 임팩트 ON' : '임팩트 OFF';
+    impactBtn.classList.toggle('btn-impact-on', on);
+  }
+
   document.getElementById('mobInfoTitle').textContent = s.title || s.code;
   document.getElementById('mobInfoCode').textContent = s.code || s.id;
   document.getElementById('mobMemberList').innerHTML = (roomState.members || []).map((m) => `
@@ -1218,12 +1275,60 @@ function renderSessionInfo() {
   `).join('');
 }
 
+function resolveRollActor(msg) {
+  const label = String(msg?.payload?.label || '');
+  const matchedMon = (roomState.monsters || []).find(
+    (mon) => mon.name === msg.senderName || (label && label.startsWith(mon.name))
+  );
+  if (matchedMon) {
+    const monTok = (roomState.tokens || []).find((t) => t.kind === 'monster' && t.linkedId === matchedMon.id);
+    return { kind: 'monster', name: matchedMon.name, imageUrl: monTok?.imageUrl || '' };
+  }
+  const matchedChar = (roomState.characters || []).find((c) => c.ownerUid === msg.senderUid);
+  if (matchedChar) {
+    const pcTok = (roomState.tokens || []).find((t) => t.kind === 'pc' && t.linkedId === matchedChar.id);
+    return {
+      kind: 'pc',
+      name: matchedChar.name || msg.senderName || '모험가',
+      imageUrl: matchedChar.imageUrl || pcTok?.imageUrl || '',
+    };
+  }
+  return { kind: msg.senderRole === 'gm' ? 'gm' : 'pc', name: msg.senderName || '모험가', imageUrl: '' };
+}
+
+function processIncomingMessageEffects(messages = []) {
+  if (!messagesHydrated) {
+    for (const m of messages) {
+      if (m.id) seenMessageIds.add(m.id);
+    }
+    if (messages.length > 0 || roomState.session) {
+      messagesHydrated = true;
+    }
+    return;
+  }
+  const impactOn = Boolean(roomState.session?.impactMode);
+  for (const m of messages) {
+    if (!m.id || seenMessageIds.has(m.id)) continue;
+    seenMessageIds.add(m.id);
+    if (m.type === 'roll' || m.type === 'move') {
+      if (impactOn) {
+        enqueueImpactRoll(m, resolveRollActor(m));
+      } else {
+        playMessageRollSound(m);
+      }
+    } else if (m.type === 'damage') {
+      playMessageRollSound(m);
+    }
+  }
+}
+
 function onRoomUpdate(nextState) {
   roomState = nextState;
   if (!roomState.session) {
     showLobbyView();
     return;
   }
+  processIncomingMessageEffects(roomState.messages);
   renderSessionInfo();
   renderMapToolbar();
   renderChatTargetBadge();
@@ -1247,6 +1352,7 @@ function onRoomUpdate(nextState) {
 // ============================================================================
 async function bootstrap() {
   applyTheme(theme);
+  refreshSoundBtn();
 
   const savedNick = localStorage.getItem(NICK_KEY) || '';
   if (savedNick) {

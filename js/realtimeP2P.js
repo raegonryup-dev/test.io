@@ -165,6 +165,12 @@ export function createP2PAdapter() {
       return;
     }
 
+    if (kind === 'setImpactMode' && actorIsGm) {
+      docState.session.impactMode = Boolean(payload.enabled);
+      commitHostMutation();
+      return;
+    }
+
     if (kind === 'deleteMap' && actorIsGm) {
       docState.maps = docState.maps.filter((m) => m.id !== payload.mapId);
       commitHostMutation();
@@ -531,6 +537,7 @@ export function createP2PAdapter() {
     leaveSession,
     upsertMap: async (m) => dispatch('upsertMap', m),
     setActiveMap: async (mapId) => dispatch('setActiveMap', { mapId }),
+    setImpactMode: async (enabled) => dispatch('setImpactMode', { enabled: Boolean(enabled) }),
     deleteMap: async (mapId) => dispatch('deleteMap', { mapId }),
     upsertToken: async (t) => dispatch('upsertToken', t),
     moveToken: async (tokenId, x, y) => dispatch('moveToken', { tokenId, x, y }),

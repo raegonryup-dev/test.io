@@ -565,6 +565,19 @@ export function createFirebaseAdapter() {
     }
   }
 
+  async function setImpactMode(enabled) {
+    if (!currentSessionId || !localState.isGm) return;
+    const path = `sessions/${currentSessionId}`;
+    try {
+      await updateDoc(doc(db, 'sessions', currentSessionId), {
+        impactMode: Boolean(enabled),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  }
+
   async function deleteMap(mapId) {
     if (!currentSessionId) return;
     const id = assertSafeId(mapId, '맵 ID');
@@ -1077,6 +1090,7 @@ export function createFirebaseAdapter() {
     banMember,
     upsertMap,
     setActiveMap,
+    setImpactMode,
     deleteMap,
     upsertToken,
     moveToken,
