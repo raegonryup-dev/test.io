@@ -229,6 +229,11 @@ export function createFirebaseAdapter() {
           return;
         }
         const sess = { id: snap.id, ...snap.data() };
+        try {
+          sess.mapLinks = sess.mapLinksJson ? JSON.parse(sess.mapLinksJson) : (Array.isArray(sess.mapLinks) ? sess.mapLinks : []);
+        } catch {
+          sess.mapLinks = [];
+        }
         const isGm = sess.gmUid === user.uid;
         emitState({ session: sess, isGm, role: isGm ? 'gm' : 'player' });
       },
@@ -246,7 +251,21 @@ export function createFirebaseAdapter() {
           return { ...it, tags };
         })
         : [];
-      return { ...docData, inventory };
+      return { ...docData, gold: Number(docData.gold) || 0, inventory };
+    }
+
+    function hydrateMapDoc(docData) {
+      if (!docData || typeof docData !== 'object') return docData;
+      let portals = [];
+      if (docData.portalsJson) {
+        try {
+          const parsed = JSON.parse(docData.portalsJson);
+          if (Array.isArray(parsed)) portals = parsed;
+        } catch {}
+      } else if (Array.isArray(docData.portals)) {
+        portals = docData.portals;
+      }
+      return { ...docData, portals };
     }
 
     const watchCol = (sub, key) => {
@@ -258,7 +277,9 @@ export function createFirebaseAdapter() {
             const data = d.data();
             if (sub === 'characters') rawCharactersById.set(d.id, data);
             const raw = { id: d.id, ...data };
-            return sub === 'characters' ? hydrateCharacter(raw) : raw;
+            if (sub === 'characters') return hydrateCharacter(raw);
+            if (sub === 'maps') return hydrateMapDoc(raw);
+            return raw;
           });
           emitState({ [key]: docs });
         },
@@ -532,22 +553,56 @@ export function createFirebaseAdapter() {
   async function upsertMap(mapObj) {
     if (!currentSessionId) return;
     const id = assertSafeId(mapObj.id || `map_${Date.now()}`, '맵 ID');
+    const prev = (localState.maps || []).find((m) => m.id === id);
     const path = `sessions/${currentSessionId}/maps/${id}`;
-    const imageUrl = rawMapUrl(mapObj.imageUrl || '');
+    const imageUrl = rawMapUrl(mapObj.imageUrl !== undefined ? mapObj.imageUrl : (prev?.imageUrl || ''));
+    const portals = Array.isArray(mapObj.portals)
+      ? mapObj.portals
+      : (Array.isArray(prev?.portals) ? prev.portals : []);
+    const portalsJson = JSON.stringify(portals).slice(0, 120000);
+    const payload = {
+      name: String(mapObj.name || prev?.name || '새 맵').trim().slice(0, 80) || '새 맵',
+      imageUrl,
+      width: safeInt(mapObj.width ?? prev?.width, 400, 4000, 1600),
+      height: safeInt(mapObj.height ?? prev?.height, 300, 4000, 1000),
+      gridEnabled: (mapObj.gridEnabled ?? prev?.gridEnabled) !== false,
+      gridSize: safeInt(mapObj.gridSize ?? prev?.gridSize, 24, 160, 64),
+      portalsJson,
+      updatedAt: serverTimestamp(),
+    };
+    const gx = mapObj.graphX !== undefined ? mapObj.graphX : prev?.graphX;
+    const gy = mapObj.graphY !== undefined ? mapObj.graphY : prev?.graphY;
+    if (gx !== null && gx !== undefined && Number.isFinite(Number(gx))) {
+      payload.graphX = Math.max(-10000, Math.min(10000, Math.round(Number(gx))));
+    }
+    if (gy !== null && gy !== undefined && Number.isFinite(Number(gy))) {
+      payload.graphY = Math.max(-10000, Math.min(10000, Math.round(Number(gy))));
+    }
     try {
-      await setDoc(doc(db, 'sessions', currentSessionId, 'maps', id), {
-        name: String(mapObj.name || '새 맵').trim().slice(0, 80) || '새 맵',
-        imageUrl,
-        width: safeInt(mapObj.width, 400, 4000, 1600),
-        height: safeInt(mapObj.height, 300, 4000, 1000),
-        gridEnabled: mapObj.gridEnabled !== false,
-        gridSize: safeInt(mapObj.gridSize, 24, 160, 64),
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(doc(db, 'sessions', currentSessionId, 'maps', id), payload);
       await touchSession();
       return id;
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
+    }
+  }
+
+  async function setMapLinks(links) {
+    if (!currentSessionId || !localState.isGm) return;
+    const path = `sessions/${currentSessionId}`;
+    const safeLinks = Array.isArray(links)
+      ? links
+        .filter((l) => l && typeof l.from === 'string' && typeof l.to === 'string' && l.from !== l.to)
+        .slice(0, 120)
+        .map((l) => ({ from: l.from.slice(0, 80), to: l.to.slice(0, 80) }))
+      : [];
+    try {
+      await updateDoc(doc(db, 'sessions', currentSessionId), {
+        mapLinksJson: JSON.stringify(safeLinks).slice(0, 20000),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
     }
   }
 
@@ -720,7 +775,7 @@ export function createFirebaseAdapter() {
     const tagsStr = Array.isArray(it.tags)
       ? it.tags.slice(0, 4).map((t) => String(t).replace(/,/g, ' ').trim().slice(0, 30)).filter(Boolean).join(', ').slice(0, 120)
       : String(it.tags || '').slice(0, 120);
-    return {
+    const out = {
       id: String(it.id || `it_${Date.now()}`).slice(0, 60),
       name: String(it.name || '아이템').slice(0, 80),
       weight: safeInt(it.weight, 0, 50, 0),
@@ -729,6 +784,10 @@ export function createFirebaseAdapter() {
       damage_bonus: safeInt(it.damage_bonus, 0, 20, 0),
       equipped: Boolean(it.equipped),
     };
+    if (Number.isInteger(it.slotIndex) && it.slotIndex >= 0 && it.slotIndex <= 100) {
+      out.slotIndex = it.slotIndex;
+    }
+    return out;
   }
 
   function hydrateCharTags(docData) {
@@ -742,7 +801,7 @@ export function createFirebaseAdapter() {
         return { ...it, tags };
       })
       : [];
-    return { ...docData, inventory };
+    return { ...docData, gold: Number(docData.gold) || 0, inventory };
   }
 
   async function upsertCharacter(charObj, syncTokenHp = false) {
@@ -782,6 +841,7 @@ export function createFirebaseAdapter() {
       damageDie,
       baseLoad: safeInt(charObj.baseLoad, 0, 100, 10),
       maxLoad: safeInt(charObj.maxLoad, 0, 100, 10),
+      gold: safeInt(charObj.gold ?? existing?.gold, 0, 9999999, 0),
       stats: {
         STR: safeInt(charObj.stats?.STR, 1, 24, 10),
         DEX: safeInt(charObj.stats?.DEX, 1, 24, 10),
@@ -1090,6 +1150,7 @@ export function createFirebaseAdapter() {
     banMember,
     upsertMap,
     setActiveMap,
+    setMapLinks,
     setImpactMode,
     deleteMap,
     upsertToken,

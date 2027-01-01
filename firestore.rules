@@ -174,15 +174,16 @@ service cloud.firestore {
 
     function isValidInvItem(it) {
       return it is map
-        && it.size() == 7
-        && it.keys().hasOnly(['id', 'name', 'weight', 'tags', 'armor_bonus', 'damage_bonus', 'equipped'])
+        && (it.size() == 7 || it.size() == 8)
+        && it.keys().hasOnly(['id', 'name', 'weight', 'tags', 'armor_bonus', 'damage_bonus', 'equipped', 'slotIndex'])
         && it.id is string && it.id.size() <= 60
         && it.name is string && it.name.size() <= 80
         && it.weight is int && it.weight >= 0 && it.weight <= 50
         && it.tags is string && it.tags.size() <= 120
         && it.armor_bonus is int && it.armor_bonus >= 0 && it.armor_bonus <= 20
         && it.damage_bonus is int && it.damage_bonus >= 0 && it.damage_bonus <= 20
-        && it.equipped is bool;
+        && it.equipped is bool
+        && (!('slotIndex' in it) || (it.slotIndex is int && it.slotIndex >= 0 && it.slotIndex <= 100));
     }
 
     function isInvItemOk(arr, i) {
@@ -292,7 +293,7 @@ service cloud.firestore {
 
     function isValidSession(data) {
       return hasRequiredFields(['code', 'title', 'ruleset', 'gmUid', 'memberIds', 'isOpen', 'archived', 'activeMapId', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['code', 'title', 'ruleset', 'gmUid', 'memberIds', 'isOpen', 'archived', 'activeMapId', 'impactMode', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['code', 'title', 'ruleset', 'gmUid', 'memberIds', 'isOpen', 'archived', 'activeMapId', 'impactMode', 'mapLinksJson', 'createdAt', 'updatedAt'])
         && isValidSessionId(data.code)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
         && data.ruleset in ['dungeon_world', 'dnd5e', 'free']
@@ -303,6 +304,7 @@ service cloud.firestore {
         && data.archived is bool
         && isSafeDocId(data.activeMapId)
         && (!('impactMode' in data) || data.impactMode is bool)
+        && (!('mapLinksJson' in data) || (data.mapLinksJson is string && data.mapLinksJson.size() <= 20000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -325,13 +327,16 @@ service cloud.firestore {
 
     function isValidMap(data) {
       return hasRequiredFields(['name', 'imageUrl', 'width', 'height', 'gridEnabled', 'gridSize', 'updatedAt'])
-        && hasOnlyAllowedFields(['name', 'imageUrl', 'width', 'height', 'gridEnabled', 'gridSize', 'updatedAt'])
+        && hasOnlyAllowedFields(['name', 'imageUrl', 'width', 'height', 'gridEnabled', 'gridSize', 'portalsJson', 'graphX', 'graphY', 'updatedAt'])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && isValidImageUrl(data.imageUrl, 500000)
         && data.width is int && data.width >= 400 && data.width <= 4000
         && data.height is int && data.height >= 300 && data.height <= 4000
         && data.gridEnabled is bool
         && data.gridSize is int && data.gridSize >= 24 && data.gridSize <= 160
+        && (!('portalsJson' in data) || (data.portalsJson is string && data.portalsJson.size() <= 120000))
+        && (!('graphX' in data) || (data.graphX is number && data.graphX >= -10000 && data.graphX <= 10000))
+        && (!('graphY' in data) || (data.graphY is number && data.graphY >= -10000 && data.graphY <= 10000))
         && data.updatedAt is timestamp;
     }
 
@@ -357,7 +362,7 @@ service cloud.firestore {
 
     function isValidCharacter(data) {
       return hasRequiredFields(['ownerUid', 'name', 'classId', 'className', 'level', 'xp', 'alignment', 'race', 'imageUrl', 'hp', 'maxHp', 'armor', 'armorManualOverride', 'damageDie', 'baseLoad', 'maxLoad', 'stats', 'moves', 'inventory', 'bonds', 'notes', 'updatedAt'])
-        && hasOnlyAllowedFields(['ownerUid', 'name', 'classId', 'className', 'level', 'xp', 'alignment', 'race', 'imageUrl', 'hp', 'maxHp', 'armor', 'armorManualOverride', 'damageDie', 'baseLoad', 'maxLoad', 'stats', 'moves', 'inventory', 'bonds', 'notes', 'updatedAt'])
+        && hasOnlyAllowedFields(['ownerUid', 'name', 'classId', 'className', 'level', 'xp', 'alignment', 'race', 'imageUrl', 'hp', 'maxHp', 'armor', 'armorManualOverride', 'damageDie', 'baseLoad', 'maxLoad', 'gold', 'stats', 'moves', 'inventory', 'bonds', 'notes', 'updatedAt'])
         && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
         && data.classId is string && data.classId.size() <= 40
@@ -375,6 +380,7 @@ service cloud.firestore {
         && isValidDieExpr(data.damageDie)
         && data.baseLoad is int && data.baseLoad >= 0 && data.baseLoad <= 100
         && data.maxLoad is int && data.maxLoad >= 0 && data.maxLoad <= 100
+        && (!('gold' in data) || (data.gold is int && data.gold >= 0 && data.gold <= 9999999))
         && isValidStatsMap(data.stats)
         && data.moves is list && data.moves.size() <= 10
         && data.inventory is list && data.inventory.size() <= 12

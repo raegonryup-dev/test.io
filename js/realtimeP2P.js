@@ -142,14 +142,21 @@ export function createP2PAdapter() {
 
     if (kind === 'upsertMap' && actorIsGm) {
       const id = payload.id || `map_${now}`;
+      const prev = docState.maps.find((m) => m.id === id);
+      const portals = Array.isArray(payload.portals)
+        ? payload.portals
+        : (Array.isArray(prev?.portals) ? prev.portals : []);
       const mapData = {
         id,
-        name: String(payload.name || '새 맵').slice(0, 80),
-        imageUrl: String(payload.imageUrl || ''),
-        width: Math.max(400, Math.min(4000, Number(payload.width) || 1600)),
-        height: Math.max(300, Math.min(4000, Number(payload.height) || 1000)),
-        gridEnabled: payload.gridEnabled !== false,
-        gridSize: Math.max(24, Math.min(160, Number(payload.gridSize) || 64)),
+        name: String(payload.name || prev?.name || '새 맵').slice(0, 80),
+        imageUrl: payload.imageUrl !== undefined ? String(payload.imageUrl || '') : (prev?.imageUrl || ''),
+        width: Math.max(400, Math.min(4000, Number(payload.width ?? prev?.width) || 1600)),
+        height: Math.max(300, Math.min(4000, Number(payload.height ?? prev?.height) || 1000)),
+        gridEnabled: (payload.gridEnabled ?? prev?.gridEnabled) !== false,
+        gridSize: Math.max(24, Math.min(160, Number(payload.gridSize ?? prev?.gridSize) || 64)),
+        portals,
+        graphX: Number.isFinite(Number(payload.graphX)) ? Math.round(Number(payload.graphX)) : (Number.isFinite(Number(prev?.graphX)) ? Number(prev.graphX) : null),
+        graphY: Number.isFinite(Number(payload.graphY)) ? Math.round(Number(payload.graphY)) : (Number.isFinite(Number(prev?.graphY)) ? Number(prev.graphY) : null),
         updatedAt: now,
       };
       const idx = docState.maps.findIndex((m) => m.id === id);
@@ -161,6 +168,12 @@ export function createP2PAdapter() {
 
     if (kind === 'setActiveMap' && actorIsGm) {
       docState.session.activeMapId = payload.mapId;
+      commitHostMutation();
+      return;
+    }
+
+    if (kind === 'setMapLinks' && actorIsGm) {
+      docState.session.mapLinks = Array.isArray(payload.links) ? payload.links : [];
       commitHostMutation();
       return;
     }
@@ -537,6 +550,7 @@ export function createP2PAdapter() {
     leaveSession,
     upsertMap: async (m) => dispatch('upsertMap', m),
     setActiveMap: async (mapId) => dispatch('setActiveMap', { mapId }),
+    setMapLinks: async (links) => dispatch('setMapLinks', { links: Array.isArray(links) ? links : [] }),
     setImpactMode: async (enabled) => dispatch('setImpactMode', { enabled: Boolean(enabled) }),
     deleteMap: async (mapId) => dispatch('deleteMap', { mapId }),
     upsertToken: async (t) => dispatch('upsertToken', t),

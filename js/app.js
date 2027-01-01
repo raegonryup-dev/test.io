@@ -1,14 +1,14 @@
 // Main Application Controller for Web TRPG VTT Platform (Dungeon World + D&D Extensible)
 import { loadRuleset, applyCustomJsonOverride, rebuildRulesetIndexes, formatSigned } from './rulesLoader.js';
 import { parseCommand, rollExpression, formatRollBreakdown } from './diceEngine.js';
-import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt6';
-import { renderCharacterSheet, createDefaultCharacter } from './sheetManager.js?v=vtt6';
+import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt7';
+import { renderCharacterSheet, createDefaultCharacter } from './sheetManager.js?v=vtt7';
 import { renderMonsterTracker, calculateArmorDamage } from './monsterTracker.js';
 import { buildSessionMarkdown, buildSessionText, downloadTextFile } from './exporter.js';
-import { createFirebaseAdapter } from './realtimeFirebase.js';
-import { createP2PAdapter } from './realtimeP2P.js';
-import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound } from './soundFx.js?v=vtt6';
-import { enqueueImpactRoll } from './impactOverlay.js?v=vtt6';
+import { createFirebaseAdapter } from './realtimeFirebase.js?v=vtt7';
+import { createP2PAdapter } from './realtimeP2P.js?v=vtt7';
+import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound } from './soundFx.js?v=vtt7';
+import { enqueueImpactRoll } from './impactOverlay.js?v=vtt7';
 
 const THEME_KEY = 'vtt_theme_v1';
 const NICK_KEY = 'vtt_nick_v1';
@@ -562,21 +562,6 @@ document.getElementById('snapToggleBtn').addEventListener('click', (e) => {
   snapToGrid = !snapToGrid;
   e.currentTarget.textContent = snapToGrid ? '스냅 ON' : '스냅 OFF';
   vttCanvas?.setState({ snapToGrid });
-});
-
-document.getElementById('gridToggleBtn').addEventListener('click', () => {
-  const m = getActiveMap();
-  if (!roomState.isGm) {
-    showToast('격자 설정 변경은 GM만 가능합니다.');
-    return;
-  }
-  adapter.upsertMap({ ...m, gridEnabled: !(m.gridEnabled !== false) });
-});
-
-document.getElementById('gridSizeSlider').addEventListener('change', (e) => {
-  const m = getActiveMap();
-  if (!roomState.isGm) return;
-  adapter.upsertMap({ ...m, gridSize: Number(e.target.value) || 64 });
 });
 
 document.getElementById('mapSelect').addEventListener('change', (e) => {
@@ -1271,8 +1256,6 @@ function renderMapToolbar() {
   sel.disabled = !roomState.isGm;
 
   document.querySelectorAll('.gm-only').forEach((el) => el.classList.toggle('hidden', !roomState.isGm));
-  document.getElementById('gridToggleBtn').textContent = active.gridEnabled !== false ? '격자 ON' : '격자 OFF';
-  document.getElementById('gridSizeSlider').value = active.gridSize || 64;
 }
 
 function renderSessionInfo() {
@@ -1521,10 +1504,21 @@ function getLinkedCharForToken(tok) {
   return null;
 }
 
+let miniMenuSubMode = null; // null | 'hp' | 'gold'
+
 function openTokenQuickPopover(tok, screenPos) {
   const pop = document.getElementById('tokenQuickPopover');
   const wrap = document.getElementById('canvasWrap');
   if (!pop || !wrap || !tok) return;
+
+  // Toggle OFF when clicking the same token again
+  if (quickPopoverTokenId === tok.id && !pop.classList.contains('hidden') && !miniMenuSubMode) {
+    closeTokenQuickPopover();
+    return;
+  }
+  if (quickPopoverTokenId !== tok.id) {
+    miniMenuSubMode = null;
+  }
 
   const canEdit = roomState.isGm || (tok.ownerUid && tok.ownerUid === currentUid());
   const linkedChar = tok.kind === 'pc' ? getLinkedCharForToken(tok) : null;
@@ -1533,94 +1527,141 @@ function openTokenQuickPopover(tok, screenPos) {
     : null;
 
   quickPopoverTokenId = tok.id;
-  const hp = Number(linkedChar ? linkedChar.hp : (linkedMon ? linkedMon.hp : tok.hp)) || 0;
-  const maxHp = Number(linkedChar ? linkedChar.maxHp : (linkedMon ? linkedMon.maxHp : tok.maxHp)) || 10;
-  const gold = linkedChar ? (Number(linkedChar.gold) || 0) : null;
 
-  pop.innerHTML = `
-    <div class="tqp-head">
-      <span>${esc(tok.name)}</span>
-      <button type="button" class="btn btn-sm" id="tqpCloseBtn" style="padding:2px 6px;">✕</button>
-    </div>
-    <div class="tqp-row">
-      <span class="tqp-label">HP</span>
-      <div class="tqp-stepper">
-        ${canEdit ? `<button type="button" id="tqpHpMinus">−1</button>` : ''}
-        <input type="number" id="tqpHpInput" value="${hp}" min="0" max="999" ${!canEdit ? 'disabled' : ''} />
-        <span class="text-muted" style="font-size:11px;">/ ${maxHp}</span>
-        ${canEdit ? `<button type="button" id="tqpHpPlus">+1</button>` : ''}
-      </div>
-    </div>
-    ${linkedChar ? `
-      <div class="tqp-row">
-        <span class="tqp-label">소지금</span>
-        <div class="tqp-stepper">
-          ${canEdit ? `<button type="button" id="tqpGoldMinus">−10</button>` : ''}
-          <input type="number" id="tqpGoldInput" value="${gold}" min="0" max="999999" ${!canEdit ? 'disabled' : ''} />
-          <span class="text-muted" style="font-size:11px;">G</span>
-          ${canEdit ? `<button type="button" id="tqpGoldPlus">+10</button>` : ''}
+  const renderMiniMenu = () => {
+    const freshTok = roomState.tokens.find((t) => t.id === tok.id) || tok;
+    const freshChar = freshTok.kind === 'pc' ? getLinkedCharForToken(freshTok) : null;
+    const freshMon = freshTok.kind === 'monster' && freshTok.linkedId
+      ? roomState.monsters.find((m) => m.id === freshTok.linkedId)
+      : null;
+
+    const hp = Number(freshChar ? freshChar.hp : (freshMon ? freshMon.hp : freshTok.hp)) || 0;
+    const maxHp = Number(freshChar ? freshChar.maxHp : (freshMon ? freshMon.maxHp : freshTok.maxHp)) || 10;
+    const gold = freshChar ? (Number(freshChar.gold) || 0) : 0;
+    const invCount = freshChar ? (freshChar.inventory || []).length : 0;
+
+    let editorHtml = '';
+    if (miniMenuSubMode === 'hp' && canEdit) {
+      editorHtml = `
+        <div class="mini-tok-editor">
+          <button type="button" data-hp-step="-5">−5</button>
+          <button type="button" data-hp-step="-1">−1</button>
+          <input type="number" id="miniHpInput" value="${hp}" min="0" max="999" aria-label="HP 입력" />
+          <span class="text-muted" style="font-size:12px; font-weight:800;">/${maxHp}</span>
+          <button type="button" data-hp-step="1">+1</button>
+          <button type="button" data-hp-step="5">+5</button>
         </div>
+      `;
+    } else if (miniMenuSubMode === 'gold' && freshChar && canEdit) {
+      editorHtml = `
+        <div class="mini-tok-editor">
+          <button type="button" data-gold-step="-50">−50</button>
+          <button type="button" data-gold-step="-10">−10</button>
+          <input type="number" id="miniGoldInput" value="${gold}" min="0" max="9999999" aria-label="소지금 입력" />
+          <span class="text-muted" style="font-size:12px; font-weight:800;">G</span>
+          <button type="button" data-gold-step="10">+10</button>
+          <button type="button" data-gold-step="50">+50</button>
+        </div>
+      `;
+    }
+
+    pop.innerHTML = `
+      <div class="mini-tok-row">
+        <button type="button" class="mini-tok hp ${miniMenuSubMode === 'hp' ? 'active' : ''}" id="miniTokHp" title="HP 조절">
+          <span class="mini-tok-icon">❤️</span>
+          <span class="mini-tok-val">${hp}</span>
+          <span class="mini-tok-sub">/${maxHp}</span>
+        </button>
+        ${freshChar ? `
+          <button type="button" class="mini-tok gold ${miniMenuSubMode === 'gold' ? 'active' : ''}" id="miniTokGold" title="소지금 조절">
+            <span class="mini-tok-icon">🪙</span>
+            <span class="mini-tok-val">${gold}</span>
+            <span class="mini-tok-sub">G</span>
+          </button>
+          <button type="button" class="mini-tok bag" id="miniTokBag" title="가방 열기">
+            <span class="mini-tok-icon">🎒</span>
+            <span class="mini-tok-val">${invCount}</span>
+            <span class="mini-tok-sub">가방</span>
+          </button>
+        ` : ''}
+        ${canEdit ? `
+          <button type="button" class="mini-tok del" id="miniTokDel" title="토큰 삭제">
+            <span class="mini-tok-icon">🗑</span>
+            <span class="mini-tok-sub">삭제</span>
+          </button>
+        ` : ''}
       </div>
-    ` : ''}
-    <div class="tqp-actions">
-      ${linkedChar ? `<button type="button" class="btn btn-sm btn-primary" id="tqpBagBtn">🎒 가방 (${(linkedChar.inventory || []).length})</button>` : ''}
-      ${canEdit ? `<button type="button" class="btn btn-sm btn-danger" id="tqpDelBtn">삭제</button>` : ''}
-    </div>
-  `;
+      ${editorHtml}
+    `;
 
-  pop.classList.remove('hidden');
+    pop.classList.remove('hidden');
 
-  // Position cleanly below token, clamped within canvasWrap
-  const rect = wrap.getBoundingClientRect();
-  const popW = pop.offsetWidth || 250;
-  const popH = pop.offsetHeight || 130;
-  const left = Math.max(8, Math.min(rect.width - popW - 8, Math.round((screenPos?.x || rect.width / 2) - popW / 2)));
-  const top = Math.max(8, Math.min(rect.height - popH - 8, Math.round(screenPos?.y || rect.height / 2)));
-  pop.style.left = `${left}px`;
-  pop.style.top = `${top}px`;
+    const rect = wrap.getBoundingClientRect();
+    const estHalf = 135;
+    const left = Math.max(estHalf, Math.min(rect.width - estHalf, Math.round(screenPos?.x || rect.width / 2)));
+    const top = Math.max(12, Math.min(rect.height - (miniMenuSubMode ? 128 : 76), Math.round(screenPos?.y || rect.height / 2)));
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
 
-  pop.querySelector('#tqpCloseBtn')?.addEventListener('click', closeTokenQuickPopover);
+    pop.querySelector('#miniTokHp')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!canEdit) { showToast('본인 소유 토큰 또는 GM만 수정할 수 있습니다.'); return; }
+      miniMenuSubMode = miniMenuSubMode === 'hp' ? null : 'hp';
+      renderMiniMenu();
+    });
 
-  const applyHp = async (nextVal) => {
-    const clamped = Math.max(0, Math.min(maxHp, Math.round(Number(nextVal) || 0)));
-    const inp = pop.querySelector('#tqpHpInput');
-    if (inp) inp.value = String(clamped);
-    if (linkedChar) {
-      await adapter.upsertCharacter({ ...linkedChar, hp: clamped }, true);
-    } else if (linkedMon) {
-      await adapter.upsertMonster({ ...linkedMon, hp: clamped }, true);
-    } else {
-      await adapter.upsertToken({ ...tok, hp: clamped });
+    pop.querySelector('#miniTokGold')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!canEdit) { showToast('본인 소유 토큰 또는 GM만 수정할 수 있습니다.'); return; }
+      miniMenuSubMode = miniMenuSubMode === 'gold' ? null : 'gold';
+      renderMiniMenu();
+    });
+
+    pop.querySelector('#miniTokBag')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeTokenQuickPopover();
+      if (freshChar) openBagModal(freshChar);
+    });
+
+    pop.querySelector('#miniTokDel')?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      closeTokenQuickPopover();
+      await adapter.deleteToken(freshTok.id);
+      showToast(`"${freshTok.name}" 토큰을 삭제했습니다.`);
+    });
+
+    const applyHp = async (nextVal) => {
+      const clamped = Math.max(0, Math.min(maxHp, Math.round(Number(nextVal) || 0)));
+      if (freshChar) await adapter.upsertCharacter({ ...freshChar, hp: clamped }, true);
+      else if (freshMon) await adapter.upsertMonster({ ...freshMon, hp: clamped }, true);
+      else await adapter.upsertToken({ ...freshTok, hp: clamped });
+      renderMiniMenu();
+    };
+    pop.querySelectorAll('[data-hp-step]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        applyHp(hp + Number(btn.dataset.hpStep));
+      });
+    });
+    pop.querySelector('#miniHpInput')?.addEventListener('change', (e) => applyHp(e.target.value));
+
+    if (freshChar) {
+      const applyGold = async (nextVal) => {
+        const g = Math.max(0, Math.round(Number(nextVal) || 0));
+        await adapter.upsertCharacter({ ...freshChar, gold: g }, false);
+        renderMiniMenu();
+      };
+      pop.querySelectorAll('[data-gold-step]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          applyGold(gold + Number(btn.dataset.goldStep));
+        });
+      });
+      pop.querySelector('#miniGoldInput')?.addEventListener('change', (e) => applyGold(e.target.value));
     }
   };
 
-  pop.querySelector('#tqpHpMinus')?.addEventListener('click', () => applyHp((Number(pop.querySelector('#tqpHpInput')?.value) || 0) - 1));
-  pop.querySelector('#tqpHpPlus')?.addEventListener('click', () => applyHp((Number(pop.querySelector('#tqpHpInput')?.value) || 0) + 1));
-  pop.querySelector('#tqpHpInput')?.addEventListener('change', (e) => applyHp(e.target.value));
-
-  if (linkedChar) {
-    const applyGold = async (nextVal) => {
-      const g = Math.max(0, Math.round(Number(nextVal) || 0));
-      const inp = pop.querySelector('#tqpGoldInput');
-      if (inp) inp.value = String(g);
-      await adapter.upsertCharacter({ ...linkedChar, gold: g }, false);
-    };
-    pop.querySelector('#tqpGoldMinus')?.addEventListener('click', () => applyGold((Number(pop.querySelector('#tqpGoldInput')?.value) || 0) - 10));
-    pop.querySelector('#tqpGoldPlus')?.addEventListener('click', () => applyGold((Number(pop.querySelector('#tqpGoldInput')?.value) || 0) + 10));
-    pop.querySelector('#tqpGoldInput')?.addEventListener('change', (e) => applyGold(e.target.value));
-
-    pop.querySelector('#tqpBagBtn')?.addEventListener('click', () => {
-      closeTokenQuickPopover();
-      const fresh = roomState.characters.find((c) => c.id === linkedChar.id) || linkedChar;
-      openBagModal(fresh);
-    });
-  }
-
-  pop.querySelector('#tqpDelBtn')?.addEventListener('click', async () => {
-    closeTokenQuickPopover();
-    await adapter.deleteToken(tok.id);
-    showToast(`"${tok.name}" 토큰을 삭제했습니다.`);
-  });
+  renderMiniMenu();
 }
 
 // ============================================================================
@@ -1851,7 +1892,7 @@ async function navigateToMapId(targetMapId, pushHistory = true) {
     await adapter.setActiveMap(targetMapId);
   } else {
     roomState.session.activeMapId = targetMapId;
-    renderMapSelector();
+    renderMapToolbar();
     syncCanvasState();
   }
   renderMapNavBar();
@@ -1876,6 +1917,92 @@ function handlePortalClick(portal) {
   }
 }
 
+// ============================================================================
+// STRUCTURED SHOP / SITUATION SCENE TEMPLATES & ONE-CLICK PURCHASE
+// ============================================================================
+const SCENE_TEMPLATES = {
+  weapons: {
+    name: '무기·방어구 상점',
+    icon: '⚔',
+    desc: '벽면 가득 검과 방패가 걸려 있는 견고한 무구점입니다. 주인이 숫돌로 날을 다듬으며 고개를 듭니다.\n"쓸 만한 철물 찾으시는가? 값은 정직하게 받네."',
+    items: [
+      '롱소드 | 무기 | 15 | 1 | 근접, 피해 +1',
+      '단검 | 무기 | 2 | 1 | 손, 은밀',
+      '전투 도끼 | 무기 | 25 | 2 | 근접, 관통 1',
+      '사냥용 활 | 무기 | 60 | 1 | 중거리, 원거리',
+      '가죽 갑옷 | 방어구 | 10 | 1 | 장갑 1',
+      '강철 방패 | 방어구 | 30 | 2 | 장갑 +1',
+    ].join('\n'),
+  },
+  general: {
+    name: '잡화·물약 상점',
+    icon: '🧪',
+    desc: '말린 약초와 유리병 향기가 가득한 잡화점입니다. 선반마다 모험에 필요한 소모품이 가지런히 놓여 있습니다.',
+    items: [
+      '치유 물약 | 소모품 | 50 | 0 | 즉시 HP 10 회복',
+      '모험가 도구함 | 장비 | 20 | 1 | 5회 사용, 함정/등반 보조',
+      '비상식량 (5일) | 소모품 | 3 | 1 | 야영 시 HP 회복 보조',
+      '횃불 묶음 | 장비 | 1 | 1 | 어둠을 밝힘',
+      '밧줄 (15m) | 장비 | 5 | 1 | 등반/포박용',
+      '해독약 | 소모품 | 35 | 0 | 독 상태 즉시 해제',
+    ].join('\n'),
+  },
+  forge: {
+    name: '마을 대장간',
+    icon: '⚒',
+    desc: '뜨거운 화로와 쇠 두드리는 소리가 울려 퍼지는 대장간입니다.\n"무기 수리나 강화가 필요하면 말만 해."',
+    items: [
+      '무기 벼리기 (강화) | 서비스 | 40 | 0 | 다음 전투 피해 +1',
+      '방어구 수리 | 서비스 | 25 | 0 | 손상된 갑옷 원상 복구',
+      '장검 (명품) | 무기 | 75 | 1 | 근접, 관통 1',
+      '사슬 갑옷 | 방어구 | 50 | 2 | 장갑 2, 착용',
+      '철 화살 (묶음) | 소모품 | 10 | 1 | 화살 3발분',
+    ].join('\n'),
+  },
+  inn: {
+    name: '여관·선술집',
+    icon: '🍺',
+    desc: '따뜻한 스튜 냄새와 웃음소리가 흐르는 선술집입니다. 지친 모험가들이 벽난로 앞에 모여 소문을 나눕니다.',
+    items: [
+      '하룻밤 숙박 | 숙박 | 10 | 0 | 안전하게 휴식, HP 최대 회복',
+      '따뜻한 스튜 & 빵 | 음식 | 2 | 0 | 피로 해소, 분위기 연출',
+      '드워프 독주 | 음료 | 5 | 0 | 용기 솟음 (소문 듣기 보너스)',
+      '지역 소문 구입 | 정보 | 15 | 0 | GM에게 던전/퀘스트 힌트 1개 요청',
+    ].join('\n'),
+  },
+};
+
+function parseShopLine(line) {
+  const parts = line.split('|').map((s) => s.trim());
+  if (parts.length >= 4) {
+    const priceNum = Number(String(parts[2]).replace(/[^0-9]/g, ''));
+    return {
+      name: parts[0] || line,
+      category: parts[1] || '품목',
+      price: Number.isFinite(priceNum) ? priceNum : null,
+      priceText: parts[2] || '',
+      weight: Math.max(0, Number(String(parts[3]).replace(/[^0-9]/g, '')) || 0),
+      note: parts.slice(4).join(' | ').trim(),
+    };
+  }
+  const priceNum = Number(String(parts[1] || '').replace(/[^0-9]/g, ''));
+  return {
+    name: parts[0] || line,
+    category: '상점',
+    price: parts[1] && /\d/.test(parts[1]) ? priceNum : null,
+    priceText: parts[1] || '',
+    weight: 0,
+    note: parts[2] || '',
+  };
+}
+
+function getMyActiveCharacter() {
+  const uid = currentUid();
+  return roomState.characters.find((c) => c.id === selectedCharId && (roomState.isGm || c.ownerUid === uid))
+    || roomState.characters.find((c) => c.ownerUid === uid)
+    || null;
+}
+
 function openSceneOverlay(portal) {
   activeScenePortal = portal;
   const ov = document.getElementById('sceneOverlay');
@@ -1889,33 +2016,78 @@ function openSceneOverlay(portal) {
   tag.textContent = `${portal.icon || '🛒'} 상황 씬`;
   title.textContent = portal.name || '상황 씬';
 
-  const lines = String(portal.sceneItems || '')
+  const myChar = getMyActiveCharacter();
+  const parsedItems = String(portal.sceneItems || '')
     .split('\n')
     .map((l) => l.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .map(parseShopLine);
 
-  const itemsHtml = lines.length > 0
-    ? `<div class="scene-items-grid">${lines.map((line) => {
-        const parts = line.split('|').map((s) => s.trim());
-        const itemName = parts[0] || line;
-        const price = parts[1] || '';
-        const note = parts[2] || '';
-        return `
-          <div class="scene-item-card">
-            <div class="scene-item-card-head">
-              <span>${esc(itemName)}</span>
-              ${price ? `<span class="scene-item-price">${esc(price)}</span>` : ''}
+  const itemsHtml = parsedItems.length > 0
+    ? `
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <strong style="font-size:13px;">진열 품목 / 서비스 (${parsedItems.length})</strong>
+        ${myChar ? `<span class="badge badge-gold">내 소지금: ${Number(myChar.gold) || 0} G (${esc(myChar.name)})</span>` : '<span class="text-muted" style="font-size:11.5px;">내 캐릭터 시트가 있으면 바로 구매할 수 있습니다.</span>'}
+      </div>
+      <div class="shop-cards-grid">
+        ${parsedItems.map((it, idx) => `
+          <div class="shop-card">
+            <div>
+              <div class="shop-card-head">
+                <span class="shop-card-title">${esc(it.name)}</span>
+                <span class="shop-cat-badge">${esc(it.category)}</span>
+              </div>
+              <div class="shop-card-meta">
+                ${it.weight > 0 ? `무게 ${it.weight} · ` : ''}${esc(it.note || '')}
+              </div>
             </div>
-            ${note ? `<div class="scene-item-note">${esc(note)}</div>` : ''}
+            <div class="shop-card-foot">
+              <span class="shop-price-tag">${it.price !== null ? `${it.price} G` : esc(it.priceText || '문의')}</span>
+              ${it.price !== null && myChar
+                ? `<button type="button" class="btn btn-sm btn-primary" data-buy-idx="${idx}">구매</button>`
+                : ''}
+            </div>
           </div>
-        `;
-      }).join('')}</div>`
+        `).join('')}
+      </div>
+    `
     : '';
 
   body.innerHTML = `
     ${portal.sceneDesc ? `<div class="scene-desc-box">${esc(portal.sceneDesc)}</div>` : ''}
-    ${itemsHtml || (!portal.sceneDesc ? '<div class="muted-note">GM이 [편집] 버튼으로 상황 설명이나 상점 품목을 추가할 수 있습니다.</div>' : '')}
+    ${itemsHtml || (!portal.sceneDesc ? '<div class="muted-note">GM이 [편집] 버튼으로 상황 설명이나 상점 템플릿을 추가할 수 있습니다.</div>' : '')}
   `;
+
+  body.querySelectorAll('[data-buy-idx]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const it = parsedItems[Number(btn.dataset.buyIdx)];
+      const ch = getMyActiveCharacter();
+      if (!it || !ch) return;
+      const curGold = Number(ch.gold) || 0;
+      if (curGold < it.price) {
+        showToast(`소지금이 부족합니다. (필요: ${it.price} G / 보유: ${curGold} G)`);
+        return;
+      }
+      const nextGold = curGold - it.price;
+      const nextInv = [...(ch.inventory || []), {
+        id: `shop_${Date.now()}`,
+        name: it.name,
+        weight: it.weight || 0,
+        tags: [it.category, it.note].filter(Boolean).slice(0, 2),
+        armor_bonus: 0,
+        damage_bonus: 0,
+        equipped: false,
+      }];
+      await adapter.upsertCharacter({ ...ch, gold: nextGold, inventory: nextInv }, false);
+      await adapter.sendMessage?.({
+        type: 'chat',
+        text: `🛒 ${ch.name}이(가) [${portal.name}]에서 "${it.name}"을(를) ${it.price} G에 구매했습니다. (남은 소지금: ${nextGold} G)`,
+        isSecret: false,
+      });
+      showToast(`"${it.name}" 구매 완료! 가방에 추가되었습니다.`);
+      openSceneOverlay(portal);
+    });
+  });
 
   ov.classList.remove('hidden');
 }
@@ -1932,7 +2104,22 @@ document.getElementById('sceneEditBtn')?.addEventListener('click', () => {
   }
 });
 
-// GM Portal / Situation Scene Modal
+// Template quick-fill buttons inside portalModal
+document.querySelectorAll('[data-scene-tpl]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const tpl = SCENE_TEMPLATES[btn.dataset.sceneTpl];
+    if (!tpl) return;
+    if (!document.getElementById('portalName').value.trim()) {
+      document.getElementById('portalName').value = tpl.name;
+    }
+    document.getElementById('portalIcon').value = tpl.icon;
+    document.getElementById('portalSceneDesc').value = tpl.desc;
+    document.getElementById('portalSceneItems').value = tpl.items;
+    showToast(`${tpl.name} 기본 형식을 채웠습니다.`);
+  });
+});
+
+// GM Portal / Situation Scene Modal (smart recommendation from Map Tree arrows!)
 function syncPortalModalKindUi() {
   const kind = document.getElementById('portalKind').value;
   document.getElementById('portalTargetMapWrap').classList.toggle('hidden', kind !== 'map');
@@ -1940,6 +2127,10 @@ function syncPortalModalKindUi() {
 }
 
 document.getElementById('portalKind')?.addEventListener('change', syncPortalModalKindUi);
+
+function getMapLinks() {
+  return Array.isArray(roomState.session?.mapLinks) ? roomState.session.mapLinks : [];
+}
 
 function openPortalModal(existing = null) {
   if (!roomState.isGm) return;
@@ -1950,11 +2141,28 @@ function openPortalModal(existing = null) {
   document.getElementById('portalKind').value = existing?.kind || 'map';
   document.getElementById('portalIcon').value = existing?.icon || (existing?.kind === 'scene' ? '🛒' : '🚪');
 
+  // Prioritize arrow-linked child/parent maps from the Obsidian-style Map Tree!
+  const links = getMapLinks();
+  const childIds = new Set(links.filter((l) => l.from === curMap?.id).map((l) => l.to));
+  const parentIds = new Set(links.filter((l) => l.to === curMap?.id).map((l) => l.from));
+  const others = roomState.maps.filter((m) => m.id !== curMap?.id);
+  const childMaps = others.filter((m) => childIds.has(m.id));
+  const parentMaps = others.filter((m) => parentIds.has(m.id) && !childIds.has(m.id));
+  const restMaps = others.filter((m) => !childIds.has(m.id) && !parentIds.has(m.id));
+
+  let optsHtml = '';
+  if (childMaps.length) {
+    optsHtml += `<optgroup label="⭐ 연결된 하위 맵 (추천)">${childMaps.map((m) => `<option value="${esc(m.id)}">↘ ${esc(m.name)}</option>`).join('')}</optgroup>`;
+  }
+  if (parentMaps.length) {
+    optsHtml += `<optgroup label="↩ 연결된 상위 맵">${parentMaps.map((m) => `<option value="${esc(m.id)}">↖ ${esc(m.name)}</option>`).join('')}</optgroup>`;
+  }
+  if (restMaps.length) {
+    optsHtml += `<optgroup label="기타 맵">${restMaps.map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join('')}</optgroup>`;
+  }
+
   const sel = document.getElementById('portalTargetMapId');
-  sel.innerHTML = roomState.maps
-    .filter((m) => m.id !== curMap?.id)
-    .map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`)
-    .join('') || '<option value="">(먼저 [+ 맵]으로 이동할 맵을 추가하세요)</option>';
+  sel.innerHTML = optsHtml || '<option value="">(먼저 [+ 맵]으로 이동할 맵을 추가하세요)</option>';
   if (existing?.targetMapId) sel.value = existing.targetMapId;
 
   document.getElementById('portalSceneImg').value = existing?.sceneImageUrl || '';
@@ -2004,6 +2212,9 @@ document.getElementById('portalSaveBtn')?.addEventListener('click', async () => 
     });
   }
 
+  // Optimistic local update so pin appears immediately even before network round-trip
+  m.portals = portals;
+  syncCanvasState();
   await adapter.upsertMap({ ...m, portals });
   document.getElementById('portalModal')?.classList.add('hidden');
   showToast(editId ? '포탈/씬을 수정했습니다.' : `"${name}" 핀을 맵에 배치했습니다. 드래그해 위치를 옮기세요.`);
@@ -2014,8 +2225,278 @@ document.getElementById('portalDeleteBtn')?.addEventListener('click', async () =
   const editId = document.getElementById('portalEditId').value.trim();
   if (!m || !editId || !roomState.isGm) return;
   const portals = (Array.isArray(m.portals) ? m.portals : []).filter((pt) => pt.id !== editId);
+  m.portals = portals;
+  syncCanvasState();
   await adapter.upsertMap({ ...m, portals });
   if (activeScenePortal?.id === editId) closeSceneOverlay();
   document.getElementById('portalModal')?.classList.add('hidden');
   showToast('포탈/씬 핀을 삭제했습니다.');
 });
+
+// ============================================================================
+// OBSIDIAN-CANVAS STYLE MAP HIERARCHY MINDMAP
+// ============================================================================
+let mapTreeLinkMode = false;
+let mapTreeLinkSourceId = null;
+
+function openMapTreeModal() {
+  mapTreeLinkMode = false;
+  mapTreeLinkSourceId = null;
+  document.getElementById('mapTreeLinkModeBtn')?.classList.remove('btn-impact-on');
+  renderMapTree();
+  document.getElementById('mapTreeModal')?.classList.remove('hidden');
+}
+
+document.getElementById('openMapTreeBtn')?.addEventListener('click', openMapTreeModal);
+document.getElementById('navOpenTreeBtn')?.addEventListener('click', openMapTreeModal);
+
+document.getElementById('mapTreeLinkModeBtn')?.addEventListener('click', (e) => {
+  if (!roomState.isGm) return;
+  mapTreeLinkMode = !mapTreeLinkMode;
+  mapTreeLinkSourceId = null;
+  e.currentTarget.classList.toggle('btn-impact-on', mapTreeLinkMode);
+  document.getElementById('mapTreeHint').textContent = mapTreeLinkMode
+    ? '연결 모드: 출발 맵(상위) 카드를 먼저 클릭한 뒤 도착 맵(하위) 카드를 클릭하세요.'
+    : '화살표 출발지 = 상위 맵 · 도착지 = 하위 맵 · 카드를 드래그해 정리하세요';
+  renderMapTree();
+});
+
+document.getElementById('mapTreeNewMapBtn')?.addEventListener('click', async () => {
+  if (!roomState.isGm) return;
+  const name = prompt('새 맵 이름을 입력하세요:', `장면 ${roomState.maps.length + 1}`);
+  if (!name || !name.trim()) return;
+  const idx = roomState.maps.length;
+  await adapter.upsertMap({
+    id: `map_${Date.now()}`,
+    name: name.trim(),
+    imageUrl: '',
+    width: 1600,
+    height: 1000,
+    gridEnabled: true,
+    gridSize: 64,
+    portals: [],
+    graphX: 120 + (idx % 4) * 260,
+    graphY: 100 + Math.floor(idx / 4) * 190,
+  });
+  setTimeout(renderMapTree, 120);
+  showToast(`"${name.trim()}" 맵을 트리에 추가했습니다.`);
+});
+
+document.getElementById('mapTreeAutoLayoutBtn')?.addEventListener('click', async () => {
+  if (!roomState.isGm) return;
+  const maps = roomState.maps;
+  const links = getMapLinks();
+  const hasParent = new Set(links.map((l) => l.to));
+  const depth = new Map();
+
+  // BFS depth from root maps
+  const queue = maps.filter((m) => !hasParent.has(m.id)).map((m) => ({ id: m.id, d: 0 }));
+  if (queue.length === 0 && maps.length > 0) queue.push({ id: maps[0].id, d: 0 });
+  while (queue.length > 0) {
+    const { id, d } = queue.shift();
+    if (depth.has(id) && depth.get(id) <= d) continue;
+    depth.set(id, d);
+    links.filter((l) => l.from === id).forEach((l) => queue.push({ id: l.to, d: d + 1 }));
+  }
+  const levels = new Map();
+  maps.forEach((m) => {
+    const d = depth.get(m.id) ?? 0;
+    if (!levels.has(d)) levels.set(d, []);
+    levels.get(d).push(m);
+  });
+
+  for (const [d, row] of levels.entries()) {
+    for (let i = 0; i < row.length; i += 1) {
+      const m = row[i];
+      const gx = 100 + i * 250;
+      const gy = 80 + d * 210;
+      m.graphX = gx;
+      m.graphY = gy;
+      await adapter.upsertMap({ ...m, graphX: gx, graphY: gy });
+    }
+  }
+  renderMapTree();
+  showToast('계층 구조에 따라 자동 정렬했습니다.');
+});
+
+function renderMapTree() {
+  const nodesEl = document.getElementById('mapTreeNodes');
+  const svgEl = document.getElementById('mapTreeSvg');
+  if (!nodesEl || !svgEl) return;
+
+  const maps = roomState.maps;
+  const links = getMapLinks();
+  const curId = getActiveMap()?.id;
+  const NODE_W = 204;
+  const NODE_H = 148;
+
+  const posMap = new Map();
+  maps.forEach((m, idx) => {
+    const gx = Number.isFinite(Number(m.graphX)) ? Number(m.graphX) : (80 + (idx % 4) * 250);
+    const gy = Number.isFinite(Number(m.graphY)) ? Number(m.graphY) : (80 + Math.floor(idx / 4) * 200);
+    posMap.set(m.id, { x: gx, y: gy });
+  });
+
+  const drawEdges = () => {
+    const defs = `
+      <defs>
+        <marker id="mapArrowHead" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+          <path d="M0,1 L9,5 L0,9 Z" fill="#d4a039" />
+        </marker>
+      </defs>
+    `;
+    const paths = links.map((l, idx) => {
+      const a = posMap.get(l.from);
+      const b = posMap.get(l.to);
+      if (!a || !b) return '';
+      const x1 = a.x + NODE_W / 2;
+      const y1 = a.y + NODE_H;
+      const x2 = b.x + NODE_W / 2;
+      const y2 = b.y;
+      const cy = Math.max(40, Math.abs(y2 - y1) * 0.48);
+      const d = `M ${x1} ${y1} C ${x1} ${y1 + cy}, ${x2} ${y2 - cy}, ${x2} ${y2}`;
+      return `
+        <g data-edge-idx="${idx}">
+          <path class="edge-hit" d="${d}" stroke="transparent" stroke-width="14" fill="none" />
+          <path class="edge-line" d="${d}" stroke="#d4a039" stroke-width="2.6" fill="none" marker-end="url(#mapArrowHead)" />
+        </g>
+      `;
+    }).join('');
+    svgEl.innerHTML = defs + paths;
+
+    if (roomState.isGm) {
+      svgEl.querySelectorAll('[data-edge-idx]').forEach((g) => {
+        g.addEventListener('click', async () => {
+          const idx = Number(g.dataset.edgeIdx);
+          if (!confirm('이 연결 화살표를 삭제할까요?')) return;
+          const next = links.filter((_, i) => i !== idx);
+          roomState.session.mapLinks = next;
+          await adapter.setMapLinks?.(next);
+          renderMapTree();
+        });
+      });
+    }
+  };
+
+  nodesEl.innerHTML = maps.map((m) => {
+    const pos = posMap.get(m.id);
+    const pCount = Array.isArray(m.portals) ? m.portals.length : 0;
+    const isCur = m.id === curId;
+    const isSrc = mapTreeLinkSourceId === m.id;
+    const thumbStyle = m.imageUrl ? `background-image:url('${esc(m.imageUrl)}');` : '';
+    return `
+      <div class="maptree-node ${isCur ? 'is-current' : ''} ${isSrc ? 'is-link-source' : ''}" data-node-id="${esc(m.id)}" style="left:${pos.x}px; top:${pos.y}px;">
+        <div class="maptree-node-thumb" style="${thumbStyle}">
+          ${isCur ? '<span class="badge badge-gold">현재 위치</span>' : ''}
+        </div>
+        <div class="maptree-node-body">
+          <div class="maptree-node-title">${esc(m.name)}</div>
+          <div class="maptree-node-meta">
+            <span>핀 ${pCount}개</span>
+            <span>${m.width || 1600}×${m.height || 1000}</span>
+          </div>
+          <div class="maptree-node-actions">
+            <button type="button" class="btn btn-primary" data-jump-map="${esc(m.id)}">이동</button>
+            ${roomState.isGm ? `<button type="button" class="btn" data-link-map="${esc(m.id)}">${isSrc ? '취소' : '↗ 연결'}</button>` : ''}
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  drawEdges();
+
+  // Dragging node cards & link interactions
+  nodesEl.querySelectorAll('.maptree-node').forEach((card) => {
+    const mid = card.dataset.nodeId;
+    const m = maps.find((x) => x.id === mid);
+    if (!m) return;
+
+    card.querySelector('[data-jump-map]')?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      document.getElementById('mapTreeModal')?.classList.add('hidden');
+      await navigateToMapId(mid, true);
+    });
+
+    card.querySelector('[data-link-map]')?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!roomState.isGm) return;
+      if (!mapTreeLinkSourceId) {
+        mapTreeLinkMode = true;
+        mapTreeLinkSourceId = mid;
+        document.getElementById('mapTreeLinkModeBtn')?.classList.add('btn-impact-on');
+        document.getElementById('mapTreeHint').textContent = `"${m.name}"에서 이어질 하위 맵의 [↗ 연결] 또는 카드를 클릭하세요.`;
+        renderMapTree();
+      } else if (mapTreeLinkSourceId === mid) {
+        mapTreeLinkSourceId = null;
+        mapTreeLinkMode = false;
+        document.getElementById('mapTreeLinkModeBtn')?.classList.remove('btn-impact-on');
+        renderMapTree();
+      } else {
+        const exists = links.some((l) => l.from === mapTreeLinkSourceId && l.to === mid);
+        if (!exists) {
+          const next = [...links, { from: mapTreeLinkSourceId, to: mid }];
+          roomState.session.mapLinks = next;
+          await adapter.setMapLinks?.(next);
+          showToast('상위 → 하위 화살표를 연결했습니다!');
+        }
+        mapTreeLinkSourceId = null;
+        mapTreeLinkMode = false;
+        document.getElementById('mapTreeLinkModeBtn')?.classList.remove('btn-impact-on');
+        renderMapTree();
+      }
+    });
+
+    card.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      if (mapTreeLinkMode && roomState.isGm) {
+        if (!mapTreeLinkSourceId) {
+          mapTreeLinkSourceId = mid;
+          renderMapTree();
+        } else if (mapTreeLinkSourceId !== mid) {
+          const exists = links.some((l) => l.from === mapTreeLinkSourceId && l.to === mid);
+          if (!exists) {
+            const next = [...links, { from: mapTreeLinkSourceId, to: mid }];
+            roomState.session.mapLinks = next;
+            adapter.setMapLinks?.(next);
+            showToast('상위 → 하위 화살표를 연결했습니다!');
+          }
+          mapTreeLinkSourceId = null;
+          mapTreeLinkMode = false;
+          document.getElementById('mapTreeLinkModeBtn')?.classList.remove('btn-impact-on');
+          renderMapTree();
+        }
+        return;
+      }
+      if (!roomState.isGm) return;
+      e.preventDefault();
+      card.setPointerCapture?.(e.pointerId);
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const orig = posMap.get(mid);
+      let moved = false;
+
+      const onMove = (ev) => {
+        const nx = Math.max(20, Math.min(2180, Math.round(orig.x + (ev.clientX - startX))));
+        const ny = Math.max(20, Math.min(1420, Math.round(orig.y + (ev.clientY - startY))));
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 4) moved = true;
+        posMap.set(mid, { x: nx, y: ny });
+        card.style.left = `${nx}px`;
+        card.style.top = `${ny}px`;
+        drawEdges();
+      };
+      const onUp = async () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        if (moved) {
+          const finalPos = posMap.get(mid);
+          m.graphX = finalPos.x;
+          m.graphY = finalPos.y;
+          await adapter.upsertMap({ ...m, graphX: finalPos.x, graphY: finalPos.y });
+        }
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+  });
+}
