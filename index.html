@@ -1222,71 +1222,144 @@
 
     <!-- ONLINE BATTLE TAB -->
     <section class="panel" id="panel-online">
-      <div class="card">
-        <div class="card-title">
-          <span>🌐 온라인 1v1 실시간 대전</span>
-          <div class="actions" id="onAuthArea">
-            <button class="btn btn-sm btn-primary" id="onLoginBtn">Google 로그인</button>
-          </div>
-        </div>
-        <div id="onAuthHint" class="muted">실시간 방 만들기, 대기방 참가, 랭킹 기록을 사용하려면 Google 로그인을 해 주세요.</div>
-      </div>
-
-      <div id="onLobbyWrap" style="display:none;">
-        <div class="card">
-          <div class="card-title"><span>방 만들기 / 코드 참가</span></div>
-          <div class="row" style="margin-bottom:10px;">
-            <label class="field">출전 포켓몬
-              <select id="onMonSelect"></select>
-            </label>
-            <label class="field">바이옴 (방 생성 시)
-              <select id="onBiomeSelect">
-                <option value="plains">초원 (Plains)</option>
-                <option value="volcano">화산 (Volcano)</option>
-                <option value="sea">바다 (Sea)</option>
-                <option value="forest">밤의 숲 (Forest)</option>
-                <option value="space">우주 (Space)</option>
-              </select>
-            </label>
-            <label class="field">방 코드 (참가 시)
-              <input type="text" id="onRoomCodeInput" placeholder="예: A3K9P2" maxlength="6" style="text-transform:uppercase; font-weight:800; letter-spacing:0.12em;" />
-            </label>
-          </div>
-          <div class="actions">
-            <button class="btn btn-gold" id="onCreateRoomBtn">✨ 새 방 만들기</button>
-            <button class="btn btn-primary" id="onJoinRoomBtn">코드로 참가</button>
-          </div>
-        </div>
-
-        <div class="row" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));">
-          <div class="card">
-            <div class="card-title"><span>실시간 대기방</span></div>
-            <div id="onRoomsList" class="muted">불러오는 중...</div>
-          </div>
-
-          <div class="card">
-            <div class="card-title"><span>🏆 랭킹 TOP 10</span></div>
-            <div id="onRankingList" class="muted">불러오는 중...</div>
+      <div class="card" style="padding:10px 14px;">
+        <div class="card-title" style="margin-bottom:0;">
+          <span>🌐 온라인 1v1 대전 방식 선택</span>
+          <div class="tabs" id="onlineModeTabs">
+            <button class="tab-btn active" type="button" data-omode="p2p" id="omodeP2PBtn">⚡ P2P (무로그인)</button>
+            <button class="tab-btn" type="button" data-omode="firebase" id="omodeFbBtn">🔥 Firebase (랭킹)</button>
           </div>
         </div>
       </div>
 
-      <div id="onRoomWrap" style="display:none;">
-        <div class="card" style="padding:10px 14px;">
-          <div class="card-title" style="margin-bottom:0;">
-            <div class="actions">
-              <span>방 코드 <strong id="onActiveCode" style="color:var(--gold); letter-spacing:0.14em; font-size:16px;"></strong></span>
-              <button class="btn btn-sm" id="onCopyCodeBtn">코드 복사</button>
+      <!-- MODE 1: SERVERLESS P2P (PeerJS / WebRTC) -->
+      <div id="onlineModeP2P">
+        <div id="p2pLobbyWrap">
+          <div class="card">
+            <div class="card-title">
+              <span>⚡ P2P 코드 대전 (로그인 · 서버 불필요)</span>
+              <span class="muted" id="p2pStatusBadge" style="font-weight:700;">대기 중</span>
             </div>
-            <button class="btn btn-sm btn-danger" id="onLeaveRoomBtn">나가기</button>
+            <div class="row" style="margin-bottom:10px;">
+              <label class="field">내 닉네임
+                <input type="text" id="p2pNickInput" placeholder="예: 트레이너A" maxlength="16" />
+              </label>
+              <label class="field">출전 포켓몬
+                <select id="p2pMonSelect"></select>
+              </label>
+              <label class="field">바이옴 (방 생성 시)
+                <select id="p2pBiomeSelect">
+                  <option value="plains">초원 (Plains)</option>
+                  <option value="volcano">화산 (Volcano)</option>
+                  <option value="sea">바다 (Sea)</option>
+                  <option value="forest">밤의 숲 (Forest)</option>
+                  <option value="space">우주 (Space)</option>
+                </select>
+              </label>
+              <label class="field">상대방 코드 (참가 시)
+                <input type="text" id="p2pCodeInput" placeholder="예: K7M2P9" maxlength="6" style="text-transform:uppercase; font-weight:800; letter-spacing:0.12em;" />
+              </label>
+            </div>
+            <div class="actions">
+              <button class="btn btn-gold" id="p2pCreateBtn">✨ 방 만들기</button>
+              <button class="btn btn-primary" id="p2pJoinBtn">코드로 참가</button>
+            </div>
+            <div id="p2pHint" class="muted" style="margin-top:8px;">Google 로그인 없이 브라우저끼리 직접 연결(WebRTC)됩니다. 방 코드를 친구에게 공유해 바로 배틀하세요!</div>
           </div>
         </div>
 
-        <div id="onlineStageWrap"></div>
+        <div id="p2pRoomWrap" style="display:none;">
+          <div class="card" style="padding:10px 14px;">
+            <div class="card-title" style="margin-bottom:0;">
+              <div class="actions">
+                <span>P2P 방 코드 <strong id="p2pActiveCode" style="color:var(--gold); letter-spacing:0.14em; font-size:16px;"></strong></span>
+                <button class="btn btn-sm" id="p2pCopyCodeBtn">코드 복사</button>
+                <span class="muted" id="p2pConnState">연결 대기 중</span>
+              </div>
+              <div class="actions">
+                <button class="btn btn-sm" id="p2pRematchBtn" style="display:none;">🔄 재대결</button>
+                <button class="btn btn-sm btn-danger" id="p2pLeaveBtn">나가기</button>
+              </div>
+            </div>
+          </div>
 
+          <div id="p2pStageWrap"></div>
+
+          <div class="card">
+            <div class="card-title"><span>P2P 배틀 로그</span></div>
+            <div class="battle-log" id="p2pBattleLog"><div class="muted">배틀 로그가 여기에 표시됩니다.</div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODE 2: FIREBASE (Auth + Firestore + Rankings) -->
+      <div id="onlineModeFirebase" style="display:none;">
         <div class="card">
-          <div class="card-title"><span>온라인 배틀 로그</span></div>
-          <div class="battle-log" id="onBattleLog"><div class="muted">배틀 로그가 여기에 표시됩니다.</div></div>
+          <div class="card-title">
+            <span>🔥 Firebase 실시간 대전 &amp; 랭킹</span>
+            <div class="actions" id="onAuthArea">
+              <button class="btn btn-sm btn-primary" id="onLoginBtn">Google 로그인</button>
+            </div>
+          </div>
+          <div id="onAuthHint" class="muted">실시간 방 만들기, 대기방 참가, 랭킹 기록을 사용하려면 Google 로그인을 해 주세요.</div>
+        </div>
+
+        <div id="onLobbyWrap" style="display:none;">
+          <div class="card">
+            <div class="card-title"><span>방 만들기 / 코드 참가</span></div>
+            <div class="row" style="margin-bottom:10px;">
+              <label class="field">출전 포켓몬
+                <select id="onMonSelect"></select>
+              </label>
+              <label class="field">바이옴 (방 생성 시)
+                <select id="onBiomeSelect">
+                  <option value="plains">초원 (Plains)</option>
+                  <option value="volcano">화산 (Volcano)</option>
+                  <option value="sea">바다 (Sea)</option>
+                  <option value="forest">밤의 숲 (Forest)</option>
+                  <option value="space">우주 (Space)</option>
+                </select>
+              </label>
+              <label class="field">방 코드 (참가 시)
+                <input type="text" id="onRoomCodeInput" placeholder="예: A3K9P2" maxlength="6" style="text-transform:uppercase; font-weight:800; letter-spacing:0.12em;" />
+              </label>
+            </div>
+            <div class="actions">
+              <button class="btn btn-gold" id="onCreateRoomBtn">✨ 새 방 만들기</button>
+              <button class="btn btn-primary" id="onJoinRoomBtn">코드로 참가</button>
+            </div>
+          </div>
+
+          <div class="row" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));">
+            <div class="card">
+              <div class="card-title"><span>실시간 대기방</span></div>
+              <div id="onRoomsList" class="muted">불러오는 중...</div>
+            </div>
+
+            <div class="card">
+              <div class="card-title"><span>🏆 랭킹 TOP 10</span></div>
+              <div id="onRankingList" class="muted">불러오는 중...</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="onRoomWrap" style="display:none;">
+          <div class="card" style="padding:10px 14px;">
+            <div class="card-title" style="margin-bottom:0;">
+              <div class="actions">
+                <span>방 코드 <strong id="onActiveCode" style="color:var(--gold); letter-spacing:0.14em; font-size:16px;"></strong></span>
+                <button class="btn btn-sm" id="onCopyCodeBtn">코드 복사</button>
+              </div>
+              <button class="btn btn-sm btn-danger" id="onLeaveRoomBtn">나가기</button>
+            </div>
+          </div>
+
+          <div id="onlineStageWrap"></div>
+
+          <div class="card">
+            <div class="card-title"><span>온라인 배틀 로그</span></div>
+            <div class="battle-log" id="onBattleLog"><div class="muted">배틀 로그가 여기에 표시됩니다.</div></div>
+          </div>
         </div>
       </div>
     </section>
@@ -2507,6 +2580,8 @@
       syncBattleSelectors();
     })();
   </script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+  <script type="module" src="./p2p.js?v=1"></script>
   <script type="module" src="./online.js?v=2"></script>
 </body>
 </html>
