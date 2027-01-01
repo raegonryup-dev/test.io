@@ -498,6 +498,11 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
         ctx.fillText('✕', 0, 1);
       }
 
+      // Foreground lock-in flare over token face
+      if (fx && tokenEffects.has(tok.id)) {
+        drawTokenRankUpForeground(r, fx, nowMs);
+      }
+
       ctx.restore();
     }
 

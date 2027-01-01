@@ -177,9 +177,12 @@ function playNext() {
   document.body.appendChild(overlay);
   const timers = [];
   let finished = false;
+  let tokenFired = false;
   activeRun = { el: overlay, timers };
 
   const fireTokenCallback = () => {
+    if (tokenFired) return;
+    tokenFired = true;
     callbacks.onComplete?.({ tokenId, isCrit, isCombat, isMonster, outcomeTier });
   };
 
@@ -232,16 +235,19 @@ function playNext() {
 
     timers.push(setTimeout(() => {
       overlay.classList.add('crit-out');
-    }, cutInStart + 1150));
+      // Fire token wing aura right as the cut-in sweeps away!
+      fireTokenCallback();
+    }, cutInStart + 1080));
 
     timers.push(setTimeout(() => {
       overlay.classList.add('leaving');
       timers.push(setTimeout(finish, 220));
-    }, cutInStart + 1500));
+    }, cutInStart + 1420));
   } else {
     timers.push(setTimeout(() => {
       overlay.classList.add('leaving');
+      fireTokenCallback();
       timers.push(setTimeout(finish, 240));
-    }, revealMs + (isCombat ? 1150 : 1250)));
+    }, revealMs + (isCombat ? 1100 : 1200)));
   }
 }

@@ -1276,18 +1276,24 @@ function renderSessionInfo() {
 }
 
 function resolveRollActor(msg) {
+  const activeMapId = getActiveMap()?.id;
+  const allTokens = roomState.tokens || [];
+  const activeTokens = allTokens.filter((t) => !t.mapId || t.mapId === activeMapId);
+  const pickTok = (pred) => activeTokens.find(pred) || allTokens.find(pred) || null;
+
   const label = String(msg?.payload?.label || '');
   const matchedMon = (roomState.monsters || []).find(
     (mon) => mon.name === msg.senderName || (label && label.startsWith(mon.name))
   );
   if (matchedMon) {
-    const monTok = (roomState.tokens || []).find((t) => t.kind === 'monster' && t.linkedId === matchedMon.id);
+    const monTok = pickTok((t) => t.kind === 'monster' && (t.linkedId === matchedMon.id || t.name === matchedMon.name));
     return { kind: 'monster', name: matchedMon.name, imageUrl: monTok?.imageUrl || '', tokenId: monTok?.id || null };
   }
   const matchedChar = (roomState.characters || []).find((c) => c.ownerUid === msg.senderUid);
   if (matchedChar) {
-    const pcTok = (roomState.tokens || []).find((t) => t.kind === 'pc' && t.linkedId === matchedChar.id)
-      || (roomState.tokens || []).find((t) => t.kind === 'pc' && t.ownerUid === msg.senderUid);
+    const pcTok = pickTok((t) => t.kind === 'pc' && t.linkedId === matchedChar.id)
+      || pickTok((t) => t.kind === 'pc' && t.ownerUid === msg.senderUid)
+      || pickTok((t) => t.name === matchedChar.name || t.name === msg.senderName);
     return {
       kind: 'pc',
       name: matchedChar.name || msg.senderName || '모험가',
@@ -1295,9 +1301,11 @@ function resolveRollActor(msg) {
       tokenId: pcTok?.id || null,
     };
   }
-  const fallbackTok = (roomState.tokens || []).find((t) => t.ownerUid === msg.senderUid);
+  const fallbackTok = pickTok((t) => t.ownerUid === msg.senderUid)
+    || pickTok((t) => t.name === msg.senderName)
+    || (activeTokens.length === 1 ? activeTokens[0] : null);
   return {
-    kind: msg.senderRole === 'gm' ? 'gm' : 'pc',
+    kind: fallbackTok?.kind === 'monster' ? 'monster' : (msg.senderRole === 'gm' ? 'gm' : 'pc'),
     name: msg.senderName || '모험가',
     imageUrl: fallbackTok?.imageUrl || '',
     tokenId: fallbackTok?.id || null,
@@ -1323,11 +1331,13 @@ function processIncomingMessageEffects(messages = []) {
         enqueueImpactRoll(m, resolveRollActor(m), {
           onComplete({ tokenId, isCrit, isCombat, isMonster }) {
             if (!tokenId) return;
-            if (isCrit || isCombat || outcomeOk(m)) {
-              const kind = isCrit ? 'critical' : (isCombat ? 'combat' : 'success');
-              vttCanvas?.triggerTokenEffect(tokenId, { kind, isMonster });
-              playTokenAscendSound(isMonster);
-            }
+            const kind = isCrit ? 'critical' : (isCombat ? 'combat' : 'success');
+            vttCanvas?.triggerTokenEffect(tokenId, {
+              kind,
+              isMonster,
+              duration: isCrit ? 2400 : (isCombat ? 1900 : 1600),
+            });
+            playTokenAscendSound(isMonster);
           },
         });
       } else {
@@ -1337,10 +1347,6 @@ function processIncomingMessageEffects(messages = []) {
       playMessageRollSound(m);
     }
   }
-}
-
-function outcomeOk(msg) {
-  return msg?.payload?.dwOutcome?.tier === 'success';
 }
 
 function onRoomUpdate(nextState) {
