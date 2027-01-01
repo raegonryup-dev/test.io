@@ -1,0 +1,16 @@
+{
+  "version": "2",
+  "projectNumber": "566783434043",
+  "projectId": "seraphic-chariot-z3zd3",
+  "appId": "1:566783434043:web:77da05691cda42f7a42b1e",
+  "realtimeDatabaseInstanceUri": "",
+  "realtimeDatabaseUrl": "",
+  "storageBucket": "seraphic-chariot-z3zd3.firebasestorage.app",
+  "locationId": "",
+  "apiKey": "AIzaSyDAtQNDQohcPw7VwVMLxfN2SXqZ-1MXiYk",
+  "authDomain": "seraphic-chariot-z3zd3.firebaseapp.com",
+  "messagingSenderId": "566783434043",
+  "measurementId": "",
+  "recaptchaSiteKey": "",
+  "firestoreDatabaseId": "custom-mon-db"
+}
