@@ -1038,6 +1038,7 @@
         <div class="tabs" id="mainTabs">
           <button class="tab-btn active" data-tab="builder">도감</button>
           <button class="tab-btn" data-tab="battle">배틀</button>
+          <button class="tab-btn" data-tab="online" id="onlineTabBtn">온라인</button>
         </div>
         <button class="btn btn-icon" id="sfxToggleBtn" title="효과음 토글">🔊</button>
       </div>
@@ -1214,6 +1215,77 @@
         <div class="card-title"><span>배틀 로그</span></div>
         <div class="battle-log" id="battleLog">
           <div class="muted">배틀을 시작하면 턴별 진행 상황이 여기에 기록됩니다.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ONLINE BATTLE TAB -->
+    <section class="panel" id="panel-online">
+      <div class="card">
+        <div class="card-title">
+          <span>🌐 온라인 1v1 실시간 대전</span>
+          <div class="actions" id="onAuthArea">
+            <button class="btn btn-sm btn-primary" id="onLoginBtn">Google 로그인</button>
+          </div>
+        </div>
+        <div id="onAuthHint" class="muted">실시간 방 만들기, 대기방 참가, 랭킹 기록을 사용하려면 Google 로그인을 해 주세요.</div>
+      </div>
+
+      <div id="onLobbyWrap" style="display:none;">
+        <div class="card">
+          <div class="card-title"><span>방 만들기 / 코드 참가</span></div>
+          <div class="row" style="margin-bottom:10px;">
+            <label class="field">출전 포켓몬
+              <select id="onMonSelect"></select>
+            </label>
+            <label class="field">바이옴 (방 생성 시)
+              <select id="onBiomeSelect">
+                <option value="plains">초원 (Plains)</option>
+                <option value="volcano">화산 (Volcano)</option>
+                <option value="sea">바다 (Sea)</option>
+                <option value="forest">밤의 숲 (Forest)</option>
+                <option value="space">우주 (Space)</option>
+              </select>
+            </label>
+            <label class="field">방 코드 (참가 시)
+              <input type="text" id="onRoomCodeInput" placeholder="예: A3K9P2" maxlength="6" style="text-transform:uppercase; font-weight:800; letter-spacing:0.12em;" />
+            </label>
+          </div>
+          <div class="actions">
+            <button class="btn btn-gold" id="onCreateRoomBtn">✨ 새 방 만들기</button>
+            <button class="btn btn-primary" id="onJoinRoomBtn">코드로 참가</button>
+          </div>
+        </div>
+
+        <div class="row" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));">
+          <div class="card">
+            <div class="card-title"><span>실시간 대기방</span></div>
+            <div id="onRoomsList" class="muted">불러오는 중...</div>
+          </div>
+
+          <div class="card">
+            <div class="card-title"><span>🏆 랭킹 TOP 10</span></div>
+            <div id="onRankingList" class="muted">불러오는 중...</div>
+          </div>
+        </div>
+      </div>
+
+      <div id="onRoomWrap" style="display:none;">
+        <div class="card" style="padding:10px 14px;">
+          <div class="card-title" style="margin-bottom:0;">
+            <div class="actions">
+              <span>방 코드 <strong id="onActiveCode" style="color:var(--gold); letter-spacing:0.14em; font-size:16px;"></strong></span>
+              <button class="btn btn-sm" id="onCopyCodeBtn">코드 복사</button>
+            </div>
+            <button class="btn btn-sm btn-danger" id="onLeaveRoomBtn">나가기</button>
+          </div>
+        </div>
+
+        <div id="onlineStageWrap"></div>
+
+        <div class="card">
+          <div class="card-title"><span>온라인 배틀 로그</span></div>
+          <div class="battle-log" id="onBattleLog"><div class="muted">배틀 로그가 여기에 표시됩니다.</div></div>
         </div>
       </div>
     </section>

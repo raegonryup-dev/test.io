@@ -59,96 +59,14 @@ function makeCode() {
   return s;
 }
 
-// Inject Online Tab & Panel cleanly into main UI
-const tabsEl = document.getElementById('mainTabs');
-const onlineTabBtn = document.createElement('button');
-onlineTabBtn.className = 'tab-btn';
-onlineTabBtn.dataset.tab = 'online';
-onlineTabBtn.textContent = '온라인';
-tabsEl.appendChild(onlineTabBtn);
-
-const onlinePanel = document.createElement('section');
-onlinePanel.className = 'panel';
-onlinePanel.id = 'panel-online';
-onlinePanel.innerHTML = `
-  <div class="card">
-    <div class="card-title">
-      <span>🌐 온라인 1v1 실시간 대전</span>
-      <div class="actions" id="onAuthArea">
-        <button class="btn btn-sm btn-primary" id="onLoginBtn">Google 로그인</button>
-      </div>
-    </div>
-    <div id="onAuthHint" class="muted">실시간 방 만들기, 대기방 참가, 랭킹 기록을 사용하려면 Google 로그인을 해 주세요.</div>
-  </div>
-
-  <div id="onLobbyWrap" style="display:none;">
-    <div class="card">
-      <div class="card-title"><span>방 만들기 / 코드 참가</span></div>
-      <div class="row" style="margin-bottom:10px;">
-        <label class="field">출전 포켓몬
-          <select id="onMonSelect"></select>
-        </label>
-        <label class="field">바이옴 (방 생성 시)
-          <select id="onBiomeSelect">
-            <option value="plains">초원 (Plains)</option>
-            <option value="volcano">화산 (Volcano)</option>
-            <option value="sea">바다 (Sea)</option>
-            <option value="forest">밤의 숲 (Forest)</option>
-            <option value="space">우주 (Space)</option>
-          </select>
-        </label>
-        <label class="field">방 코드 (참가 시)
-          <input type="text" id="onRoomCodeInput" placeholder="예: A3K9P2" maxlength="6" style="text-transform:uppercase; font-weight:800; letter-spacing:0.12em;" />
-        </label>
-      </div>
-      <div class="actions">
-        <button class="btn btn-gold" id="onCreateRoomBtn">✨ 새 방 만들기</button>
-        <button class="btn btn-primary" id="onJoinRoomBtn">코드로 참가</button>
-      </div>
-    </div>
-
-    <div class="row" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));">
-      <div class="card">
-        <div class="card-title"><span>실시간 대기방</span></div>
-        <div id="onRoomsList" class="muted">불러오는 중...</div>
-      </div>
-
-      <div class="card">
-        <div class="card-title"><span>🏆 랭킹 TOP 10</span></div>
-        <div id="onRankingList" class="muted">불러오는 중...</div>
-      </div>
-    </div>
-  </div>
-
-  <div id="onRoomWrap" style="display:none;">
-    <div class="card" style="padding:10px 14px;">
-      <div class="card-title" style="margin-bottom:0;">
-        <div class="actions">
-          <span>방 코드 <strong id="onActiveCode" style="color:var(--gold); letter-spacing:0.14em; font-size:16px;"></strong></span>
-          <button class="btn btn-sm" id="onCopyCodeBtn">코드 복사</button>
-        </div>
-        <button class="btn btn-sm btn-danger" id="onLeaveRoomBtn">나가기</button>
-      </div>
-    </div>
-
-    <!-- Identical PokeRogue Battle Stage mounted here! -->
-    <div id="onlineStageWrap"></div>
-
-    <div class="card">
-      <div class="card-title"><span>온라인 배틀 로그</span></div>
-      <div class="battle-log" id="onBattleLog"><div class="muted">배틀 로그가 여기에 표시됩니다.</div></div>
-    </div>
-  </div>
-`;
-document.querySelector('.app').appendChild(onlinePanel);
+// Bind to static Online Tab & Panel in index.html
+const onlineTabBtn = document.getElementById('onlineTabBtn');
+const onlinePanel = document.getElementById('panel-online');
 
 // Mount unified PokeRogue BattleStageRenderer for Online Battle
 const onlineStage = createBattleStage(document.getElementById('onlineStageWrap'), { biome: 'plains' });
 
-onlineTabBtn.addEventListener('click', () => {
-  playSfx('click');
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b === onlineTabBtn));
-  document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p === onlinePanel));
+onlineTabBtn?.addEventListener('click', () => {
   syncOnlineMonSelect();
 });
 
