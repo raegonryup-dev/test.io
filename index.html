@@ -6,7 +6,7 @@
   <title>Tabletop VTT — 실시간 웹 TRPG 테이블</title>
   <meta name="description" content="설치 없이 PC, 태블릿, 모바일 브라우저에서 즉시 접속하는 실시간 웹 TRPG 버추얼 테이블탑(VTT). 던전 월드 룰 자동 판정, 인터랙티브 맵, 캐릭터 시트 및 몬스터 트래커 지원." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='12' fill='%23191e26' stroke='%23d4a039' stroke-width='4'/%3E%3Cpolygon points='32,12 52,24 52,40 32,52 12,40 12,24' fill='none' stroke='%23d4a039' stroke-width='3.5'/%3E%3Ctext x='32' y='38' font-family='sans-serif' font-weight='800' font-size='18' text-anchor='middle' fill='%23ece7dc'%3E20%3C/text%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./css/styles.css?v=vtt8" />
+  <link rel="stylesheet" href="./css/styles.css?v=vtt9" />
 </head>
 <body>
   <!-- ========================================================================
@@ -220,9 +220,32 @@
             <div class="battle-command-bar" id="battleCommandBar">
               <span id="battleCmdLabel" class="text-muted">상대 토큰을 클릭해 타겟팅하세요</span>
               <div style="display:flex; gap:6px; flex-wrap:wrap; margin-left:auto;">
-                <button type="button" class="btn btn-sm" id="battleQuick2d6Btn">2d6 판정</button>
-                <button type="button" class="btn btn-sm btn-danger" id="battleQuickDmgBtn">피해 굴림</button>
+                <button type="button" class="btn btn-sm" id="battleQuick2d6Btn" draggable="true" data-drag-roll='{"kind":"battle2d6","label":"배틀 2d6 판정","expression":"2d6"}' title="클릭 판정 · 드래그 → 매크로/보정">2d6 판정</button>
+                <button type="button" class="btn btn-sm btn-danger" id="battleQuickDmgBtn" draggable="true" data-drag-roll='{"kind":"battleDamage","label":"피해 굴림","expression":"1d8"}' title="클릭 판정 · 드래그 → 매크로/보정">피해 굴림</button>
               </div>
+            </div>
+          </div>
+
+          <!-- Portal Zoom-In Dive Transition Overlay -->
+          <div class="portal-dive-layer hidden" id="portalDiveLayer">
+            <div class="portal-dive-ring" id="portalDiveRing"></div>
+            <div class="portal-dive-icon" id="portalDiveIcon">🚪</div>
+          </div>
+
+          <!-- Comic Panel Diagonal Swipe Transition Overlay -->
+          <div class="map-swipe-layer hidden" id="mapSwipeLayer">
+            <div class="map-swipe-panel"></div>
+            <div class="map-swipe-label" id="mapSwipeLabel"></div>
+          </div>
+
+          <!-- Drag-to-Modify Roll Drop-Zone (-2, -1, +1, +2) -->
+          <div class="roll-mod-drop-overlay hidden" id="rollModDropOverlay" aria-label="1회 보정치 드롭존">
+            <div class="roll-mod-hint" id="rollModHint">여기에 놓아 이번 판정만 보정!</div>
+            <div class="roll-mod-slots">
+              <div class="roll-mod-slot mod-neg" data-drop-mod="-2"><strong>−2</strong><span>불리/악조건</span></div>
+              <div class="roll-mod-slot mod-neg" data-drop-mod="-1"><strong>−1</strong><span>방해/약화</span></div>
+              <div class="roll-mod-slot mod-pos" data-drop-mod="1"><strong>+1</strong><span>유리/지원</span></div>
+              <div class="roll-mod-slot mod-pos" data-drop-mod="2"><strong>+2</strong><span>완벽한 기회</span></div>
             </div>
           </div>
         </div>
@@ -230,7 +253,7 @@
 
       <div class="pane-resizer desktop-only" id="resizerRight" title="드래그하여 우측 채팅 너비 조절" aria-label="우측 채팅 너비 조절"></div>
 
-      <!-- RIGHT PANEL: SPLIT CHAT / ROLL LOG + QUICK DICE BAR -->
+      <!-- RIGHT PANEL: SPLIT CHAT / ROLL LOG + MACRO BAR + QUICK DICE BAR -->
       <aside class="pane-right">
         <div class="chat-header">
           <div class="right-tabs" role="tablist">
@@ -244,16 +267,21 @@
         <div class="chat-log" id="chatLog" role="log" aria-live="polite"></div>
         <div class="chat-log hidden" id="rollLog" role="log" aria-live="polite"></div>
 
+        <!-- Draggable Macro Bar (drop any stat/move/damage button here!) -->
+        <div class="macro-bar" id="macroBar" aria-label="매크로 슬롯">
+          <span class="macro-empty-hint" id="macroEmptyHint">판정 버튼을 여기로 끌어와 매크로 저장</span>
+        </div>
+
         <div class="quick-dice-bar" aria-label="빠른 주사위 바">
           <button type="button" class="dice-chip" id="secretRollToggle" title="GM 비밀 굴림 토글">공개</button>
-          <button type="button" class="dice-chip" data-quick-roll="2d6">2d6</button>
-          <button type="button" class="dice-chip" data-quick-roll="1d20">1d20</button>
-          <button type="button" class="dice-chip" data-quick-roll="2d20kh1" title="유리(Advantage)">유리</button>
-          <button type="button" class="dice-chip" data-quick-roll="2d20kl1" title="불리(Disadvantage)">불리</button>
-          <button type="button" class="dice-chip" data-quick-roll="1d10">d10</button>
-          <button type="button" class="dice-chip" data-quick-roll="1d8">d8</button>
-          <button type="button" class="dice-chip" data-quick-roll="1d6">d6</button>
-          <button type="button" class="dice-chip" data-quick-roll="1d4">d4</button>
+          <button type="button" class="dice-chip" data-quick-roll="2d6" draggable="true" data-drag-roll='{"kind":"quick","label":"2d6","expression":"2d6"}'>2d6</button>
+          <button type="button" class="dice-chip" data-quick-roll="1d20" draggable="true" data-drag-roll='{"kind":"quick","label":"1d20","expression":"1d20"}'>1d20</button>
+          <button type="button" class="dice-chip" data-quick-roll="2d20kh1" draggable="true" data-drag-roll='{"kind":"quick","label":"유리","expression":"2d20kh1"}' title="유리(Advantage)">유리</button>
+          <button type="button" class="dice-chip" data-quick-roll="2d20kl1" draggable="true" data-drag-roll='{"kind":"quick","label":"불리","expression":"2d20kl1"}' title="불리(Disadvantage)">불리</button>
+          <button type="button" class="dice-chip" data-quick-roll="1d10" draggable="true" data-drag-roll='{"kind":"quick","label":"d10","expression":"1d10"}'>d10</button>
+          <button type="button" class="dice-chip" data-quick-roll="1d8" draggable="true" data-drag-roll='{"kind":"quick","label":"d8","expression":"1d8"}'>d8</button>
+          <button type="button" class="dice-chip" data-quick-roll="1d6" draggable="true" data-drag-roll='{"kind":"quick","label":"d6","expression":"1d6"}'>d6</button>
+          <button type="button" class="dice-chip" data-quick-roll="1d4" draggable="true" data-drag-roll='{"kind":"quick","label":"d4","expression":"1d4"}'>d4</button>
         </div>
 
         <form class="chat-form" id="chatForm">
@@ -623,6 +651,6 @@
 
   <!-- PeerJS (for instant code P2P mode) & App Entry -->
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
-  <script type="module" src="./js/app.js?v=vtt8"></script>
+  <script type="module" src="./js/app.js?v=vtt9"></script>
 </body>
 </html>

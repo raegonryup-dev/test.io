@@ -234,6 +234,7 @@ export function createP2PAdapter() {
         size: Math.max(0.7, Math.min(3, Number(payload.size) || 1)),
         hp: Math.max(0, Math.round(Number(payload.hp) || 0)),
         maxHp: Math.max(0, Math.round(Number(payload.maxHp) || 0)),
+        conditions: Array.isArray(payload.conditions) ? payload.conditions : (Array.isArray(existing?.conditions) ? existing.conditions : []),
         updatedAt: now,
       };
       const idx = docState.tokens.findIndex((t) => t.id === id);
@@ -293,11 +294,20 @@ export function createP2PAdapter() {
     if (kind === 'upsertMonster' && actorIsGm) {
       const id = payload.id || `mon_${now}_${Math.random().toString(36).slice(2, 6)}`;
       const maxHp = Math.max(1, Math.round(Number(payload.maxHp ?? payload.hp) || 1));
-      const hp = Math.max(0, Math.min(maxHp, Math.round(Number(payload.hp) ?? maxHp)));
+      const hpRaw = Number(payload.hp);
+      const hp = Math.max(0, Math.min(maxHp, Number.isFinite(hpRaw) ? Math.round(hpRaw) : maxHp));
       const mon = { ...payload, id, hp, maxHp, updatedAt: now };
       const idx = docState.monsters.findIndex((m) => m.id === id);
       if (idx >= 0) docState.monsters[idx] = mon;
       else docState.monsters.push(mon);
+      for (const tok of docState.tokens) {
+        if (tok.kind === 'monster' && tok.linkedId === id) {
+          tok.name = String(mon.name || tok.name).slice(0, 40);
+          tok.hp = hp;
+          tok.maxHp = maxHp;
+          tok.updatedAt = now;
+        }
+      }
       commitHostMutation();
       return id;
     }

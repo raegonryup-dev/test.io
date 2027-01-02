@@ -303,6 +303,18 @@ export function createFirebaseAdapter() {
             const raw = { id: d.id, ...data };
             if (sub === 'characters') return hydrateCharacter(raw);
             if (sub === 'maps') return hydrateMapDoc(raw);
+            if (sub === 'tokens') {
+              let conditions = [];
+              if (raw.conditionsJson) {
+                try {
+                  const p = JSON.parse(raw.conditionsJson);
+                  if (Array.isArray(p)) conditions = p;
+                } catch {}
+              } else if (Array.isArray(raw.conditions)) {
+                conditions = raw.conditions;
+              }
+              return { ...raw, conditions };
+            }
             return raw;
           });
           emitState({ [key]: docs });
@@ -736,6 +748,11 @@ export function createFirebaseAdapter() {
     const xCoord = safeInt(tok.x ?? existing?.x, -1000, 5000, 400);
     const yCoord = safeInt(tok.y ?? existing?.y, -1000, 5000, 300);
 
+    const safeConditions = Array.isArray(tok.conditions)
+      ? tok.conditions.slice(0, 16).map((c) => String(c).slice(0, 32))
+      : (Array.isArray(existing?.conditions) ? existing.conditions.slice(0, 16) : []);
+    const conditionsJson = JSON.stringify(safeConditions).slice(0, 2000);
+
     try {
       if (existing && !localState.isGm) {
         if (existing.ownerUid !== user.uid) {
@@ -749,6 +766,7 @@ export function createFirebaseAdapter() {
           y: yCoord,
           hp,
           maxHp,
+          conditionsJson,
           updatedAt: serverTimestamp(),
         });
         return id;
@@ -775,6 +793,7 @@ export function createFirebaseAdapter() {
         size: safeSize,
         hp,
         maxHp,
+        conditionsJson,
         updatedAt: now,
       });
       if (localState.isGm && existing?.kind === 'monster' && existing.linkedId) {

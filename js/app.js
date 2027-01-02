@@ -1,14 +1,14 @@
 // Main Application Controller for Web TRPG VTT Platform (Dungeon World + D&D Extensible)
-import { loadRuleset, applyCustomJsonOverride, rebuildRulesetIndexes, formatSigned } from './rulesLoader.js';
+import { loadRuleset, applyCustomJsonOverride, rebuildRulesetIndexes, formatSigned, dwStatModifier, parsePiercingFromTags, STAT_KEYS } from './rulesLoader.js';
 import { parseCommand, rollExpression, formatRollBreakdown } from './diceEngine.js';
-import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt8';
-import { renderCharacterSheet, createDefaultCharacter } from './sheetManager.js?v=vtt7';
-import { renderMonsterTracker, calculateArmorDamage } from './monsterTracker.js';
+import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt9';
+import { renderCharacterSheet, createDefaultCharacter } from './sheetManager.js?v=vtt9';
+import { renderMonsterTracker, calculateArmorDamage } from './monsterTracker.js?v=vtt9';
 import { buildSessionMarkdown, buildSessionText, downloadTextFile } from './exporter.js';
-import { createFirebaseAdapter } from './realtimeFirebase.js?v=vtt8';
-import { createP2PAdapter } from './realtimeP2P.js?v=vtt8';
-import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound, playPingSound } from './soundFx.js?v=vtt8';
-import { enqueueImpactRoll } from './impactOverlay.js?v=vtt7';
+import { createFirebaseAdapter } from './realtimeFirebase.js?v=vtt9';
+import { createP2PAdapter } from './realtimeP2P.js?v=vtt9';
+import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound, playPingSound } from './soundFx.js?v=vtt9';
+import { enqueueImpactRoll } from './impactOverlay.js?v=vtt9';
 
 const THEME_KEY = 'vtt_theme_v1';
 const NICK_KEY = 'vtt_nick_v1';
@@ -97,6 +97,59 @@ function getMyNickname() {
 let gmViewMapId = null;
 let rightTab = 'chat';
 const undoStack = [];
+let lastSeenActiveMapId = null;
+let rulesChoiceOpenId = null;
+let lastBattleArenaSig = '';
+let lastMacroSessionKey = null;
+let portalDivePeakTimer = null;
+let portalDiveEndTimer = null;
+let mapSwipeMidTimer = null;
+let mapSwipeEndTimer = null;
+const battleFxTimers = new Map();
+let activeDraggedRoll = null;
+let rollDragSystemBound = false;
+
+const STATUS_CONDITIONS = [
+  { key: 'weak', label: '허약', stat: 'STR', mod: -1, desc: 'STR −1' },
+  { key: 'shaky', label: '떨림', stat: 'DEX', mod: -1, desc: 'DEX −1' },
+  { key: 'sick', label: '병듦', stat: 'CON', mod: -1, desc: 'CON −1' },
+  { key: 'stunned', label: '혼란', stat: 'INT', mod: -1, desc: 'INT −1' },
+  { key: 'confused', label: '당황', stat: 'WIS', mod: -1, desc: 'WIS −1' },
+  { key: 'scarred', label: '상처', stat: 'CHA', mod: -1, desc: 'CHA −1' },
+  { key: 'all_m1', label: '전체−1', stat: 'ALL', mod: -1, desc: '모든 판정 −1' },
+  { key: 'all_m2', label: '전체−2', stat: 'ALL', mod: -2, desc: '모든 판정 −2' },
+  { key: 'all_p1', label: '전체+1', stat: 'ALL', mod: 1, desc: '모든 판정 +1' },
+  { key: 'all_p2', label: '전체+2', stat: 'ALL', mod: 2, desc: '모든 판정 +2' },
+];
+const STATUS_COND_MAP = new Map(STATUS_CONDITIONS.map((c) => [c.key, c]));
+
+function findPcTokenForChar(char) {
+  if (!char) return null;
+  const activeId = getActiveMap()?.id;
+  const tokens = roomState.tokens || [];
+  return tokens.find((t) => t.kind === 'pc' && t.linkedId === char.id && (!t.mapId || t.mapId === activeId))
+    || tokens.find((t) => t.kind === 'pc' && t.linkedId === char.id)
+    || tokens.find((t) => t.kind === 'pc' && t.ownerUid && t.ownerUid === char.ownerUid && (!t.mapId || t.mapId === activeId))
+    || tokens.find((t) => t.kind === 'pc' && t.ownerUid && t.ownerUid === char.ownerUid)
+    || null;
+}
+
+function getCharConditionMod(char, statKey) {
+  const tok = findPcTokenForChar(char);
+  const conds = Array.isArray(tok?.conditions) ? tok.conditions : [];
+  if (conds.length === 0) return { bonus: 0, note: '' };
+  let bonus = 0;
+  const notes = [];
+  for (const key of conds) {
+    const def = STATUS_COND_MAP.get(key);
+    if (!def) continue;
+    if (def.stat === 'ALL' || (statKey && def.stat === statKey)) {
+      bonus += def.mod;
+      notes.push(`${def.label} ${formatSigned(def.mod)}`);
+    }
+  }
+  return { bonus, note: notes.join(', ') };
+}
 
 function getActiveMap() {
   const realActiveId = roomState.session?.activeMapId;
@@ -313,6 +366,7 @@ function showVttView() {
   document.getElementById('lobbyView').classList.add('hidden');
   document.getElementById('vttView').classList.remove('hidden');
   initCanvasIfNeeded();
+  renderMacroBar();
 }
 
 function showLobbyView() {
@@ -355,6 +409,8 @@ async function handleCreateSession() {
     selectedCharId = null;
     selectedTokenId = null;
     targetMonsterId = null;
+    lastSeenActiveMapId = null;
+    lastBattleArenaSig = '';
     appliedDamageMsgIds.clear();
     seenMessageIds.clear();
     messagesHydrated = false;
@@ -369,6 +425,8 @@ async function enterP2PExistingSession(sessionId) {
   const nick = document.getElementById('createNickInput').value.trim() || localStorage.getItem(NICK_KEY) || 'GM';
   try {
     const res = await p2pAdapter.createSession({ existingSessionId: sessionId, nickname: nick }, onRoomUpdate, setConnStatus);
+    lastSeenActiveMapId = null;
+    lastBattleArenaSig = '';
     seenMessageIds.clear();
     messagesHydrated = false;
     showVttView();
@@ -394,6 +452,8 @@ async function handleJoinSession(codeOverride = null, nickOverride = null) {
     selectedCharId = null;
     selectedTokenId = null;
     targetMonsterId = null;
+    lastSeenActiveMapId = null;
+    lastBattleArenaSig = '';
     appliedDamageMsgIds.clear();
     seenMessageIds.clear();
     messagesHydrated = false;
@@ -409,6 +469,8 @@ document.getElementById('joinSessionBtn').addEventListener('click', () => handle
 
 document.getElementById('leaveSessionBtn').addEventListener('click', () => {
   adapter.leaveSession();
+  lastSeenActiveMapId = null;
+  lastBattleArenaSig = '';
   appliedDamageMsgIds.clear();
   seenMessageIds.clear();
   messagesHydrated = false;
@@ -630,10 +692,19 @@ document.getElementById('snapToggleBtn').addEventListener('click', (e) => {
 
 document.getElementById('mapSelect').addEventListener('change', (e) => {
   if (!roomState.isGm) return;
-  gmViewMapId = e.target.value;
-  renderMapToolbar();
-  renderGmReconBar();
-  syncCanvasState();
+  const nextId = e.target.value;
+  const curId = getActiveMap()?.id;
+  if (nextId === curId) return;
+  const nextMap = roomState.maps.find((m) => m.id === nextId);
+  playMapSwipe(nextMap?.name || '', () => {
+    gmViewMapId = nextId;
+    closeSceneOverlay();
+    closeTokenQuickPopover();
+    renderMapToolbar();
+    renderGmReconBar();
+    renderMapNavBar();
+    syncCanvasState();
+  });
 });
 
 // Map Modal (GM)
@@ -1089,9 +1160,25 @@ function renderRulesReference(containerEl) {
       <div style="display:flex; flex-direction:column; gap:7px;">
         ${filtered.map((it) => {
           if (rulesFilterTab === 'basicMoves') {
+            const isChoice = it.stat === 'CHOICE';
+            const mvDrag = JSON.stringify({ kind: 'rulesMove', moveId: it.id, moveName: it.name, statKey: isChoice ? 'DEX' : (it.stat || 'STR'), label: it.name, expression: '2d6' });
+            const myChar = getMyActiveCharacter();
+            const showChoice = isChoice && rulesChoiceOpenId === it.id;
             return `<div class="rules-item">
-              <div class="rules-item-title"><span>${esc(it.name)}</span><span class="tiny-tag">${esc(it.stat)}</span></div>
+              <div class="rules-item-title">
+                <span>${esc(it.name)}</span>
+                <button type="button" class="btn btn-sm" ${isChoice ? '' : `draggable="true" data-drag-roll='${esc(mvDrag)}'`} data-rf-roll="${esc(it.id)}" title="${isChoice ? '클릭하여 6대 능력치 선택' : '클릭 판정 · 드래그 → 매크로/보정'}">${isChoice ? '능력치 선택' : `${esc(it.stat)} 굴림`}</button>
+              </div>
               <div class="rules-item-body">${esc(it.trigger)}</div>
+              ${showChoice ? `
+                <div class="stat-choice-row" style="margin:6px 0;">
+                  ${STAT_KEYS.map((sk) => {
+                    const skMod = myChar ? dwStatModifier(myChar.stats?.[sk] ?? 10) : 0;
+                    const chDrag = JSON.stringify({ kind: 'rulesMove', moveId: it.id, moveName: it.name, statKey: sk, label: `${it.name} (${sk})`, expression: `2d6${formatSigned(skMod)}` });
+                    return `<button type="button" class="btn btn-sm stat-choice-btn" draggable="true" data-drag-roll='${esc(chDrag)}' data-rf-choice-mv="${esc(it.id)}" data-rf-choice-stat="${sk}" title="${esc(sk)} 판정 (드래그 → 매크로/보정)">${sk} ${formatSigned(skMod)}</button>`;
+                  }).join('')}
+                </div>
+              ` : ''}
               <div class="rules-outcomes">
                 <div><strong>10+:</strong> ${esc(it.outcomes?.success_10 || '')}</div>
                 <div><strong>7-9:</strong> ${esc(it.outcomes?.partial_7_9 || '')}</div>
@@ -1132,7 +1219,31 @@ function renderRulesReference(containerEl) {
   containerEl.querySelectorAll('[data-rf-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       rulesFilterTab = btn.dataset.rfTab;
+      rulesChoiceOpenId = null;
       renderRulesReference(containerEl);
+    });
+  });
+  containerEl.querySelectorAll('[data-rf-roll]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mv = (rulesData?.basicMoves || []).find((m) => m.id === btn.dataset.rfRoll);
+      if (!mv) return;
+      if (mv.stat === 'CHOICE') {
+        rulesChoiceOpenId = rulesChoiceOpenId === mv.id ? null : mv.id;
+        renderRulesReference(containerEl);
+        return;
+      }
+      rulesChoiceOpenId = null;
+      executeRollPayload({ kind: 'rulesMove', moveId: mv.id, moveName: mv.name, statKey: mv.stat || 'STR', label: mv.name, expression: '2d6' }, 0);
+    });
+  });
+  containerEl.querySelectorAll('[data-rf-choice-mv]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mv = (rulesData?.basicMoves || []).find((m) => m.id === btn.dataset.rfChoiceMv);
+      if (!mv) return;
+      const sk = btn.dataset.rfChoiceStat || 'STR';
+      rulesChoiceOpenId = null;
+      renderRulesReference(containerEl);
+      executeRollPayload({ kind: 'rulesMove', moveId: mv.id, moveName: mv.name, statKey: sk, label: `${mv.name} (${sk})`, expression: '2d6' }, 0);
     });
   });
   containerEl.querySelector('#rulesSearchInput')?.addEventListener('input', (e) => {
@@ -1212,11 +1323,16 @@ function renderLeftPane() {
         showToast(`"${char.name}" 토큰을 맵에 배치했습니다.`);
       },
       async onStatRoll(char, statKey, mod) {
-        const expr = `2d6${formatSigned(mod)}`;
-        await performRoll(expr, `${char.name} · ${statKey} 판정`, secretRollMode, { dwCheck: true });
+        const condInfo = getCharConditionMod(char, statKey);
+        const totalMod = mod + condInfo.bonus;
+        const expr = `2d6${formatSigned(totalMod)}`;
+        const note = condInfo.note ? ` [${condInfo.note}]` : '';
+        await performRoll(expr, `${char.name} · ${statKey} 판정${note}`, secretRollMode, { dwCheck: true });
       },
       async onMoveRoll(char, move, statKey, mod) {
-        const expr = `2d6${formatSigned(mod)}`;
+        const condInfo = getCharConditionMod(char, statKey);
+        const totalMod = mod + condInfo.bonus;
+        const expr = `2d6${formatSigned(totalMod)}`;
         try {
           const result = rollExpression(expr, { ruleset: 'dungeon_world', dwCheck: true });
           const breakdown = formatRollBreakdown(result);
@@ -1226,17 +1342,18 @@ function renderLeftPane() {
             : result.dwOutcome.tier === 'partial'
               ? outcomes.partial_7_9
               : outcomes.miss_6;
+          const note = condInfo.note ? ` [${condInfo.note}]` : '';
 
           await adapter.sendMessage({
             senderName: getMyNickname(),
             type: 'move',
-            text: `${char.name} · ${move.name} (${statKey}) → ${breakdown}`,
+            text: `${char.name} · ${move.name} (${statKey})${note} → ${breakdown}`,
             isSecret: secretRollMode,
             payload: {
               expression: result.expression,
               total: result.total,
               breakdown,
-              moveName: `${char.name} · ${move.name}`.slice(0, 80),
+              moveName: `${char.name} · ${move.name}${note}`.slice(0, 80),
               statKey,
               dwOutcome: result.dwOutcome,
               outcomeText: outcomeText || '',
@@ -1247,27 +1364,7 @@ function renderLeftPane() {
         }
       },
       async onDamageRoll(char, expr, piercing, targetMon) {
-        const res = await performRoll(expr, `${char.name} 피해${targetMon ? ` → ${targetMon.name}` : ''}`, false, { dwCheck: false });
-        if (!res || !targetMon) return;
-        const calc = calculateArmorDamage(targetMon, res.total, piercing, false);
-        if (roomState.isGm || connMode === 'p2p') {
-          await adapter.applyMonsterDamage(targetMon.id, calc.nextHp, {
-            senderName: getMyNickname(),
-            type: 'damage',
-            text: `${targetMon.name} 피해 적용: 원본 ${calc.rawDamage} - 유효장갑 ${calc.effectiveArmor} (장갑 ${calc.armor}${calc.piercing ? ` - 관통 ${calc.piercing}` : ''}) = 최종 ${calc.finalDamage} 피해 (HP ${calc.prevHp} → ${calc.nextHp}/${calc.maxHp})`,
-            isSecret: false,
-            payload: { calc },
-          });
-        } else {
-          await adapter.sendMessage({
-            senderName: getMyNickname(),
-            type: 'damage',
-            text: `${targetMon.name} 피해 요청: 원본 ${calc.rawDamage} - 유효장갑 ${calc.effectiveArmor} (장갑 ${calc.armor}${calc.piercing ? ` - 관통 ${calc.piercing}` : ''}) = 최종 ${calc.finalDamage} 피해 (예상 HP ${calc.prevHp} → ${calc.nextHp}/${calc.maxHp}) · GM 확인 대기`,
-            isSecret: false,
-            payload: { calc, targetId: targetMon.id },
-          });
-          showToast('피해 적용 요청을 GM에게 전송했습니다.');
-        }
+        await executeCharacterDamageRoll(char, expr, piercing, targetMon, '');
       },
     });
   } else if (leftTab === 'monsters') {
@@ -1318,6 +1415,11 @@ function renderLeftPane() {
           isSecret: false,
           payload: {},
         });
+      },
+      async onUpdateMonster(updatedMon) {
+        if (!roomState.isGm) return;
+        await adapter.upsertMonster(updatedMon, true);
+        showToast(`${updatedMon.name} 수치 업데이트 (HP ${updatedMon.hp}/${updatedMon.maxHp} · 장갑 ${updatedMon.armor})`);
       },
       onDeleteMonster(mon) {
         if (targetMonsterId === mon.id) targetMonsterId = null;
@@ -1473,15 +1575,31 @@ function processIncomingMessageEffects(messages = []) {
               isMonster,
               duration: isCrit ? 2400 : (isCombat ? 1900 : 1600),
             });
+            triggerBattleConvergence(tokenId, { isCrit, isCombat, isMonster });
             playTokenAscendSound(isMonster);
           },
         });
       } else {
         playMessageRollSound(m);
+        if (!document.getElementById('battleOverlay')?.classList.contains('hidden')) {
+          const actor = resolveRollActor(m);
+          const isCrit = m.payload?.d20Tag === 'nat20' || Number(m.payload?.total) >= 12;
+          if (actor.tokenId) {
+            triggerBattleConvergence(actor.tokenId, { isCrit, isCombat: false, isMonster: actor.kind === 'monster' });
+            playTokenAscendSound(actor.kind === 'monster');
+          }
+        }
       }
     } else if (m.type === 'damage') {
       showEphemeralRollInChat(m);
       playMessageRollSound(m);
+      if (!document.getElementById('battleOverlay')?.classList.contains('hidden')) {
+        const actor = resolveRollActor(m);
+        if (actor.tokenId) {
+          triggerBattleConvergence(actor.tokenId, { isCrit: false, isCombat: true, isMonster: actor.kind === 'monster' });
+          playTokenAscendSound(actor.kind === 'monster');
+        }
+      }
     }
   }
 }
@@ -1520,6 +1638,7 @@ function renderGmReconBar() {
 }
 
 function onRoomUpdate(nextState) {
+  const prevMaps = roomState.maps || [];
   roomState = nextState;
   if (!roomState.session) {
     showLobbyView();
@@ -1528,10 +1647,36 @@ function onRoomUpdate(nextState) {
   if (!roomState.isGm && (leftTab === 'monsters' || leftTab === 'npcs')) {
     leftTab = 'sheet';
   }
-  if (roomState.isGm && !gmViewMapId && roomState.session.activeMapId) {
-    gmViewMapId = roomState.session.activeMapId;
+  const nextActiveMapId = roomState.session.activeMapId || null;
+  if (roomState.isGm && !gmViewMapId && nextActiveMapId) {
+    gmViewMapId = nextActiveMapId;
   }
-  processIncomingMessageEffects(roomState.messages);
+
+  let deferCanvasSync = false;
+  if (!roomState.isGm && lastSeenActiveMapId && nextActiveMapId && lastSeenActiveMapId !== nextActiveMapId) {
+    const oldMap = prevMaps.find((m) => m.id === lastSeenActiveMapId) || roomState.maps.find((m) => m.id === lastSeenActiveMapId);
+    const newMap = roomState.maps.find((m) => m.id === nextActiveMapId);
+    const linkingPortal = (Array.isArray(oldMap?.portals) ? oldMap.portals : []).find(
+      (pt) => pt.kind === 'map' && pt.targetMapId === nextActiveMapId
+    );
+    deferCanvasSync = true;
+    closeSceneOverlay();
+    closeTokenQuickPopover();
+    if (linkingPortal) {
+      const sp = vttCanvas?.worldToScreen(Number(linkingPortal.x) || 0, Number(linkingPortal.y) || 0);
+      playPortalDive(sp?.x, sp?.y, linkingPortal.icon || '🚪', () => syncCanvasState());
+    } else {
+      playMapSwipe(newMap?.name || '', () => syncCanvasState());
+    }
+  }
+  lastSeenActiveMapId = nextActiveMapId;
+
+  const macroKey = roomState.session.code || roomState.session.id || 'default';
+  if (macroKey !== lastMacroSessionKey) {
+    lastMacroSessionKey = macroKey;
+    renderMacroBar();
+  }
+
   renderSessionInfo();
   renderMapToolbar();
   renderGmReconBar();
@@ -1539,9 +1684,12 @@ function onRoomUpdate(nextState) {
   renderSelectedTokenBar();
   renderChatLog();
   renderLeftPane();
-  syncCanvasState();
   if (!document.getElementById('battleOverlay')?.classList.contains('hidden')) {
-    renderBattleArena();
+    renderBattleArena(false);
+  }
+  processIncomingMessageEffects(roomState.messages);
+  if (!deferCanvasSync) {
+    syncCanvasState();
   }
 }
 
@@ -1551,6 +1699,8 @@ function onRoomUpdate(nextState) {
 async function bootstrap() {
   applyTheme(theme);
   refreshSoundBtn();
+  initRollDragSystem();
+  renderMacroBar();
 
   const savedNick = localStorage.getItem(NICK_KEY) || '';
   if (savedNick) {
@@ -1668,7 +1818,7 @@ function getLinkedCharForToken(tok) {
   return null;
 }
 
-let miniMenuSubMode = null; // null | 'hp' | 'gold'
+let miniMenuSubMode = null; // null | 'hp' | 'gold' | 'cond'
 
 function openTokenQuickPopover(tok, screenPos) {
   const pop = document.getElementById('tokenQuickPopover');
@@ -1684,12 +1834,7 @@ function openTokenQuickPopover(tok, screenPos) {
     miniMenuSubMode = null;
   }
 
-  const canEdit = roomState.isGm || (tok.ownerUid && tok.ownerUid === currentUid());
-  const linkedChar = tok.kind === 'pc' ? getLinkedCharForToken(tok) : null;
-  const linkedMon = tok.kind === 'monster' && tok.linkedId
-    ? roomState.monsters.find((m) => m.id === tok.linkedId)
-    : null;
-
+  const canEdit = roomState.isGm || (tok.kind === 'pc' && tok.ownerUid && tok.ownerUid === currentUid());
   quickPopoverTokenId = tok.id;
 
   const renderMiniMenu = () => {
@@ -1701,8 +1846,10 @@ function openTokenQuickPopover(tok, screenPos) {
 
     const hp = Number(freshChar ? freshChar.hp : (freshMon ? freshMon.hp : freshTok.hp)) || 0;
     const maxHp = Number(freshChar ? freshChar.maxHp : (freshMon ? freshMon.maxHp : freshTok.maxHp)) || 10;
+    const maxInputHp = freshTok.kind === 'monster' ? 9999 : 999;
     const gold = freshChar ? (Number(freshChar.gold) || 0) : 0;
     const invCount = freshChar ? (freshChar.inventory || []).length : 0;
+    const conds = Array.isArray(freshTok.conditions) ? freshTok.conditions : [];
 
     let editorHtml = '';
     if (miniMenuSubMode === 'hp' && canEdit) {
@@ -1710,7 +1857,7 @@ function openTokenQuickPopover(tok, screenPos) {
         <div class="mini-tok-editor">
           <button type="button" data-hp-step="-5">−5</button>
           <button type="button" data-hp-step="-1">−1</button>
-          <input type="number" id="miniHpInput" value="${hp}" min="0" max="999" aria-label="HP 입력" />
+          <input type="number" id="miniHpInput" value="${hp}" min="0" max="${maxInputHp}" aria-label="HP 입력" />
           <span class="text-muted" style="font-size:12px; font-weight:800;">/${maxHp}</span>
           <button type="button" data-hp-step="1">+1</button>
           <button type="button" data-hp-step="5">+5</button>
@@ -1727,16 +1874,31 @@ function openTokenQuickPopover(tok, screenPos) {
           <button type="button" data-gold-step="50">+50</button>
         </div>
       `;
+    } else if (miniMenuSubMode === 'cond') {
+      editorHtml = `
+        <div class="mini-cond-panel" role="group" aria-label="상태 이상 설정">
+          ${STATUS_CONDITIONS.map((c) => {
+            const active = conds.includes(c.key);
+            const activeCls = active ? (c.mod > 0 ? 'active-pos' : 'active-neg') : '';
+            return `<button type="button" class="cond-chip ${activeCls}" data-cond="${c.key}" title="${esc(c.desc)}" ${!canEdit ? 'disabled' : ''}>${esc(c.label)}</button>`;
+          }).join('')}
+        </div>
+      `;
     }
 
     pop.innerHTML = `
       <div class="mini-tok-row">
-        <button type="button" class="mini-tok hp ${miniMenuSubMode === 'hp' ? 'active' : ''}" id="miniTokHp" title="HP 조절">
+        <button type="button" class="mini-tok hp ${miniMenuSubMode === 'hp' ? 'active' : ''}" id="miniTokHp" title="${canEdit ? 'HP 조절' : 'HP 확인 (읽기 전용)'}">
           <span class="mini-tok-icon">❤️</span>
           <span class="mini-tok-val">${hp}</span>
           <span class="mini-tok-sub">/${maxHp}</span>
         </button>
-        ${freshChar ? `
+        <button type="button" class="mini-tok cond ${miniMenuSubMode === 'cond' ? 'active' : ''}" id="miniTokCond" title="${canEdit ? '상태 이상 / 버프 설정' : '상태 이상 확인 (읽기 전용)'}">
+          <span class="mini-tok-icon">🌀</span>
+          <span class="mini-tok-val">${conds.length}</span>
+          <span class="mini-tok-sub">상태</span>
+        </button>
+        ${freshChar && canEdit ? `
           <button type="button" class="mini-tok gold ${miniMenuSubMode === 'gold' ? 'active' : ''}" id="miniTokGold" title="소지금 조절">
             <span class="mini-tok-icon">🪙</span>
             <span class="mini-tok-val">${gold}</span>
@@ -1761,9 +1923,10 @@ function openTokenQuickPopover(tok, screenPos) {
     pop.classList.remove('hidden');
 
     const rect = wrap.getBoundingClientRect();
-    const estHalf = 135;
+    const estHalf = 148;
     const left = Math.max(estHalf, Math.min(rect.width - estHalf, Math.round(screenPos?.x || rect.width / 2)));
-    const top = Math.max(12, Math.min(rect.height - (miniMenuSubMode ? 128 : 76), Math.round(screenPos?.y || rect.height / 2)));
+    const bottomReserve = miniMenuSubMode === 'cond' ? 195 : (miniMenuSubMode ? 128 : 76);
+    const top = Math.max(12, Math.min(rect.height - bottomReserve, Math.round(screenPos?.y || rect.height / 2)));
     pop.style.left = `${left}px`;
     pop.style.top = `${top}px`;
 
@@ -1771,6 +1934,12 @@ function openTokenQuickPopover(tok, screenPos) {
       e.stopPropagation();
       if (!canEdit) { showToast('본인 소유 토큰 또는 GM만 수정할 수 있습니다.'); return; }
       miniMenuSubMode = miniMenuSubMode === 'hp' ? null : 'hp';
+      renderMiniMenu();
+    });
+
+    pop.querySelector('#miniTokCond')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      miniMenuSubMode = miniMenuSubMode === 'cond' ? null : 'cond';
       renderMiniMenu();
     });
 
@@ -1784,7 +1953,7 @@ function openTokenQuickPopover(tok, screenPos) {
     pop.querySelector('#miniTokBag')?.addEventListener('click', (e) => {
       e.stopPropagation();
       closeTokenQuickPopover();
-      if (freshChar) openBagModal(freshChar);
+      if (freshChar && canEdit) openBagModal(freshChar);
     });
 
     pop.querySelector('#miniTokDel')?.addEventListener('click', async (e) => {
@@ -1793,6 +1962,23 @@ function openTokenQuickPopover(tok, screenPos) {
       pushUndo({ kind: 'deleteToken', token: structuredClone(freshTok) });
       await adapter.deleteToken(freshTok.id);
       showToast(`"${freshTok.name}" 토큰을 삭제했습니다. (Ctrl+Z로 복원)`);
+    });
+
+    pop.querySelectorAll('[data-cond]').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (!canEdit) return;
+        const key = btn.dataset.cond;
+        const curConds = Array.isArray(freshTok.conditions) ? [...freshTok.conditions] : [];
+        const idx = curConds.indexOf(key);
+        const nextConds = idx >= 0 ? curConds.filter((k) => k !== key) : [...curConds, key];
+        freshTok.conditions = nextConds;
+        syncCanvasState();
+        renderMiniMenu();
+        await adapter.upsertToken({ ...freshTok, conditions: nextConds });
+        const def = STATUS_COND_MAP.get(key);
+        if (def) showToast(`${freshTok.name}: ${def.label} ${idx >= 0 ? '해제' : '적용'} (${def.desc})`);
+      });
     });
 
     const applyHp = async (nextVal) => {
@@ -1810,7 +1996,7 @@ function openTokenQuickPopover(tok, screenPos) {
     });
     pop.querySelector('#miniHpInput')?.addEventListener('change', (e) => applyHp(e.target.value));
 
-    if (freshChar) {
+    if (freshChar && canEdit) {
       const applyGold = async (nextVal) => {
         const g = Math.max(0, Math.round(Number(nextVal) || 0));
         await adapter.upsertCharacter({ ...freshChar, gold: g }, false);
@@ -2042,27 +2228,35 @@ function renderMapNavBar() {
   });
 }
 
-async function navigateToMapId(targetMapId, pushHistory = true) {
+async function navigateToMapId(targetMapId, pushHistory = true, opts = {}) {
   if (!roomState.isGm) {
     showToast('플레이어는 GM이 이동시킬 때만 다른 맵으로 넘어갈 수 있습니다.');
     return;
   }
   const curMap = getActiveMap();
-  if (!targetMapId || !roomState.maps.some((m) => m.id === targetMapId)) {
+  const targetMap = roomState.maps.find((m) => m.id === targetMapId);
+  if (!targetMapId || !targetMap) {
     showToast('연결된 대상 맵을 찾을 수 없습니다.');
     return;
   }
-  if (pushHistory && curMap && curMap.id !== targetMapId) {
-    mapHistoryStack.push(curMap.id);
+  const doSwitch = () => {
+    if (pushHistory && curMap && curMap.id !== targetMapId) {
+      mapHistoryStack.push(curMap.id);
+    }
+    closeSceneOverlay();
+    closeTokenQuickPopover();
+    // Recon mode: ONLY update GM's local viewing map! Players stay on session.activeMapId until summoned.
+    gmViewMapId = targetMapId;
+    renderMapToolbar();
+    renderGmReconBar();
+    renderMapNavBar();
+    syncCanvasState();
+  };
+  if (!opts.skipTransition && curMap?.id !== targetMapId) {
+    playMapSwipe(targetMap.name || '', doSwitch);
+  } else {
+    doSwitch();
   }
-  closeSceneOverlay();
-  closeTokenQuickPopover();
-  // Recon mode: ONLY update GM's local viewing map! Players stay on session.activeMapId until summoned.
-  gmViewMapId = targetMapId;
-  renderMapToolbar();
-  renderGmReconBar();
-  renderMapNavBar();
-  syncCanvasState();
 }
 
 document.getElementById('mapBackBtn')?.addEventListener('click', async () => {
@@ -2073,19 +2267,27 @@ document.getElementById('mapBackBtn')?.addEventListener('click', async () => {
 
 function handlePortalClick(portal) {
   if (!portal) return;
-  if (portal.kind === 'battle') {
-    openBattleOverlay(portal.name || '전투');
-    return;
+  if (portal.kind === 'map') {
+    if (!roomState.isGm) {
+      showToast('플레이어는 GM이 이동시킬 때만 다른 맵으로 넘어갈 수 있습니다.');
+      return;
+    }
+    if (!portal.targetMapId) {
+      showToast('이 포탈에 연결된 대상 맵이 없습니다. GM이 우클릭해 설정하세요.');
+      return;
+    }
   }
-  if (portal.kind === 'scene') {
-    openSceneOverlay(portal);
-    return;
-  }
-  if (portal.targetMapId) {
-    navigateToMapId(portal.targetMapId, true);
-  } else {
-    showToast('이 포탈에 연결된 대상 맵이 없습니다. GM이 우클릭해 설정하세요.');
-  }
+  const sp = vttCanvas?.worldToScreen(Number(portal.x) || 0, Number(portal.y) || 0);
+  const icon = portal.icon || (portal.kind === 'battle' ? '⚔' : (portal.kind === 'scene' ? '🛒' : '🚪'));
+  playPortalDive(sp?.x, sp?.y, icon, () => {
+    if (portal.kind === 'battle') {
+      openBattleOverlay(portal.name || '전투');
+    } else if (portal.kind === 'scene') {
+      openSceneOverlay(portal);
+    } else if (portal.targetMapId) {
+      navigateToMapId(portal.targetMapId, true, { skipTransition: true });
+    }
+  });
 }
 
 // ============================================================================
@@ -2878,10 +3080,15 @@ document.getElementById('summonPlayersBtn')?.addEventListener('click', async () 
 
 document.getElementById('returnToPlayersBtn')?.addEventListener('click', () => {
   if (!roomState.isGm) return;
-  gmViewMapId = roomState.session?.activeMapId || null;
-  renderMapToolbar();
-  renderGmReconBar();
-  syncCanvasState();
+  const realMapId = roomState.session?.activeMapId || null;
+  const realMap = roomState.maps.find((m) => m.id === realMapId);
+  playMapSwipe(realMap?.name || '', () => {
+    gmViewMapId = realMapId;
+    renderMapToolbar();
+    renderGmReconBar();
+    renderMapNavBar();
+    syncCanvasState();
+  });
 });
 
 // ============================================================================
@@ -3095,7 +3302,7 @@ function openBattleOverlay() {
   document.getElementById('battleOverlay')?.classList.remove('hidden');
   document.getElementById('battleSetupPanel')?.classList.toggle('hidden', !roomState.isGm);
   renderBattleSetup();
-  renderBattleArena();
+  renderBattleArena(true);
 }
 
 document.getElementById('openBattleBtn')?.addEventListener('click', openBattleOverlay);
@@ -3153,14 +3360,14 @@ function renderBattleSetup() {
       battleBgKey = btn.dataset.btBg;
       battleBgUrl = '';
       renderBattleSetup();
-      renderBattleArena();
+      renderBattleArena(true);
     });
   });
   panel.querySelectorAll('[data-bt-url]').forEach((btn) => {
     btn.addEventListener('click', () => {
       battleBgUrl = btn.dataset.btUrl;
       renderBattleSetup();
-      renderBattleArena();
+      renderBattleArena(true);
     });
   });
   panel.querySelector('#btSaveCustomBgBtn')?.addEventListener('click', async () => {
@@ -3173,7 +3380,7 @@ function renderBattleSetup() {
     battleBgUrl = url.trim();
     await adapter.setBattleTemplates?.(next);
     renderBattleSetup();
-    renderBattleArena();
+    renderBattleArena(true);
     showToast(`"${name.trim()}" 배경 템플릿을 저장했습니다.`);
   });
   panel.querySelector('#btToggleNpcsBtn')?.addEventListener('click', () => {
@@ -3182,13 +3389,13 @@ function renderBattleSetup() {
       if (t.kind === 'npc') battleTeamMap.set(t.id, battleExcludeAllNpcs ? 'out' : 'enemy');
     });
     renderBattleSetup();
-    renderBattleArena();
+    renderBattleArena(true);
   });
   panel.querySelectorAll('[data-bt-assign]').forEach((btn) => {
     btn.addEventListener('click', () => {
       battleTeamMap.set(btn.dataset.btAssign, btn.dataset.team);
       renderBattleSetup();
-      renderBattleArena();
+      renderBattleArena(true);
     });
   });
   panel.querySelector('#btStartCloseSetupBtn')?.addEventListener('click', () => {
@@ -3196,17 +3403,31 @@ function renderBattleSetup() {
   });
 }
 
-function renderBattleArena() {
+function renderBattleArena(force = false) {
   const bgEl = document.getElementById('battleBg');
   const enemyEl = document.getElementById('battleEnemySide');
   const allyEl = document.getElementById('battleAllySide');
   if (!bgEl || !enemyEl || !allyEl) return;
 
-  bgEl.className = `battle-bg ${battleBgUrl ? '' : `tpl-${battleBgKey}`}`;
-  bgEl.style.backgroundImage = battleBgUrl ? `url("${battleBgUrl}")` : '';
-
   const curMapId = getActiveMap()?.id;
   const tokens = (roomState.tokens || []).filter((t) => !t.mapId || t.mapId === curMapId);
+
+  const allies = tokens.filter((t) => (battleTeamMap.get(t.id) || (t.kind === 'pc' ? 'ally' : 'enemy')) === 'ally');
+  const enemies = tokens.filter((t) => (battleTeamMap.get(t.id) || (t.kind === 'pc' ? 'ally' : 'enemy')) === 'enemy');
+
+  const sig = JSON.stringify({
+    bg: battleBgKey,
+    url: battleBgUrl,
+    sel: selectedTokenId,
+    tgt: targetMonsterId,
+    a: allies.map((t) => [t.id, t.name, t.hp, t.maxHp, t.imageUrl || '', t.conditions || []]),
+    e: enemies.map((t) => [t.id, t.name, t.hp, t.maxHp, t.imageUrl || '', t.conditions || []]),
+  });
+  if (!force && sig === lastBattleArenaSig) return;
+  lastBattleArenaSig = sig;
+
+  bgEl.className = `battle-bg ${battleBgUrl ? '' : `tpl-${battleBgKey}`}`;
+  bgEl.style.backgroundImage = battleBgUrl ? `url("${battleBgUrl}")` : '';
 
   const renderFighter = (t) => {
     const maxHp = Math.max(1, Number(t.maxHp) || 1);
@@ -3214,6 +3435,14 @@ function renderBattleArena() {
     const pct = Math.round((hp / maxHp) * 100);
     const fillCls = pct <= 25 ? 'low' : (pct <= 55 ? 'mid' : '');
     const isTgt = t.id === selectedTokenId || (t.kind === 'monster' && t.linkedId === targetMonsterId);
+    const conds = Array.isArray(t.conditions) ? t.conditions.slice(0, 6) : [];
+    const condHtml = conds.length > 0
+      ? `<div class="battle-cond-row">${conds.map((k) => {
+        const def = STATUS_COND_MAP.get(k);
+        const cls = def && def.mod > 0 ? 'pos' : 'neg';
+        return `<span class="battle-cond-pill ${cls}">${esc(def?.label || k)}</span>`;
+      }).join('')}</div>`
+      : '';
     return `
       <div class="battle-fighter ${isTgt ? 'targeted' : ''}" data-bf-id="${esc(t.id)}">
         <div class="battle-hp-card">
@@ -3225,6 +3454,7 @@ function renderBattleArena() {
             <div class="battle-hp-bar-fill ${fillCls}" style="width:${pct}%;"></div>
           </div>
         </div>
+        ${condHtml}
         <div class="battle-sprite-wrap">
           <div class="battle-platform"></div>
           <div class="battle-sprite ${t.kind === 'monster' ? 'is-monster' : (t.kind === 'npc' ? 'is-npc' : '')}">
@@ -3234,9 +3464,6 @@ function renderBattleArena() {
       </div>
     `;
   };
-
-  const allies = tokens.filter((t) => (battleTeamMap.get(t.id) || (t.kind === 'pc' ? 'ally' : 'enemy')) === 'ally');
-  const enemies = tokens.filter((t) => (battleTeamMap.get(t.id) || (t.kind === 'pc' ? 'ally' : 'enemy')) === 'enemy');
 
   enemyEl.innerHTML = enemies.map(renderFighter).join('') || '<div class="muted-note">상대 팀 없음</div>';
   allyEl.innerHTML = allies.map(renderFighter).join('') || '<div class="muted-note">우리 팀 없음</div>';
@@ -3249,35 +3476,503 @@ function renderBattleArena() {
       if (tok.kind === 'monster' && tok.linkedId) targetMonsterId = tok.linkedId;
       document.getElementById('battleCmdLabel').textContent = `타겟: ${tok.name} (HP ${tok.hp}/${tok.maxHp})`;
       renderChatTargetBadge();
-      renderBattleArena();
+      renderBattleArena(true);
     });
   });
 }
 
 document.getElementById('battleQuick2d6Btn')?.addEventListener('click', () => {
-  const res = rollExpression('2d6');
-  const breakdown = formatRollBreakdown(res);
-  adapter.sendMessage?.({
-    type: 'roll',
-    senderName: getMyNickname(),
-    senderRole: roomState.isGm ? 'gm' : 'player',
-    text: breakdown,
-    isSecret: false,
-    payload: { expression: '2d6', breakdown, total: res.total, label: '배틀 판정' },
-  });
+  executeRollPayload({ kind: 'battle2d6', label: '배틀 판정', expression: '2d6' }, 0);
 });
 
 document.getElementById('battleQuickDmgBtn')?.addEventListener('click', () => {
-  const ch = getMyActiveCharacter();
-  const expr = ch?.damageDie || '1d8';
-  const res = rollExpression(expr);
-  const breakdown = formatRollBreakdown(res);
-  adapter.sendMessage?.({
-    type: 'roll',
-    senderName: ch?.name || getMyNickname(),
-    senderRole: roomState.isGm ? 'gm' : 'player',
-    text: breakdown,
-    isSecret: false,
-    payload: { expression: expr, breakdown, total: res.total, label: '피해 굴림' },
-  });
+  executeRollPayload({ kind: 'battleDamage', label: '피해 굴림', expression: '1d8' }, 0);
 });
+
+// ============================================================================
+// BATTLE CONVERGENCE VFX (INWARD ENERGY SUCTION ON ROLLS)
+// ============================================================================
+function triggerBattleConvergence(tokenId, { isCrit = false, isCombat = false, isMonster = false } = {}) {
+  const overlay = document.getElementById('battleOverlay');
+  if (!overlay || overlay.classList.contains('hidden') || !tokenId) return;
+  const safeId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+    ? CSS.escape(tokenId)
+    : String(tokenId).replace(/"/g, '\\"');
+  const fighter = overlay.querySelector(`[data-bf-id="${safeId}"]`);
+  const wrap = fighter?.querySelector('.battle-sprite-wrap');
+  if (!fighter || !wrap) return;
+
+  const prevTimer = battleFxTimers.get(tokenId);
+  if (prevTimer) clearTimeout(prevTimer);
+  wrap.querySelectorAll('.battle-converge-fx').forEach((n) => n.remove());
+
+  fighter.classList.remove('converging', 'is-crit');
+  void fighter.offsetWidth;
+  fighter.classList.add('converging');
+  if (isCrit) fighter.classList.add('is-crit');
+
+  const fx = document.createElement('div');
+  fx.className = `battle-converge-fx${isCrit ? ' is-crit' : ''}${isMonster ? ' is-monster' : ''}`;
+  const shards = Array.from({ length: 12 }, (_, i) => {
+    const ang = i * 30;
+    const delay = ((i % 4) * 0.045).toFixed(3);
+    return `<span class="bc-shard" style="--ang:${ang}deg; --delay:${delay}s;"></span>`;
+  }).join('');
+  fx.innerHTML = `<span class="bc-ring r1"></span><span class="bc-ring r2"></span>${shards}<span class="bc-core-flash"></span>`;
+  wrap.appendChild(fx);
+
+  const timer = setTimeout(() => {
+    fx.remove();
+    fighter.classList.remove('converging', 'is-crit');
+    battleFxTimers.delete(tokenId);
+  }, 1150);
+  battleFxTimers.set(tokenId, timer);
+}
+
+// ============================================================================
+// PORTAL ZOOM-IN DIVE & COMIC PANEL SWIPE TRANSITIONS
+// ============================================================================
+function playPortalDive(screenX, screenY, icon, onPeak) {
+  const layer = document.getElementById('portalDiveLayer');
+  const iconEl = document.getElementById('portalDiveIcon');
+  const canvasEl = document.getElementById('vttCanvas');
+  const wrap = document.getElementById('canvasWrap');
+  if (!layer || !iconEl) {
+    onPeak?.();
+    return;
+  }
+
+  if (portalDivePeakTimer) clearTimeout(portalDivePeakTimer);
+  if (portalDiveEndTimer) clearTimeout(portalDiveEndTimer);
+
+  const rect = wrap?.getBoundingClientRect();
+  const hasCoords = Number.isFinite(screenX) && Number.isFinite(screenY) && rect && rect.width > 0 && rect.height > 0;
+  const xVal = hasCoords ? `${Math.round(Math.max(0, Math.min(rect.width, screenX)))}px` : '50%';
+  const yVal = hasCoords ? `${Math.round(Math.max(0, Math.min(rect.height, screenY)))}px` : '50%';
+
+  layer.style.setProperty('--dive-x', xVal);
+  layer.style.setProperty('--dive-y', yVal);
+  iconEl.textContent = icon || '🚪';
+  layer.classList.add('hidden');
+  void layer.offsetWidth;
+  layer.classList.remove('hidden');
+
+  if (canvasEl) {
+    canvasEl.style.setProperty('--dive-x', xVal);
+    canvasEl.style.setProperty('--dive-y', yVal);
+    canvasEl.classList.remove('canvas-diving');
+    void canvasEl.offsetWidth;
+    canvasEl.classList.add('canvas-diving');
+  }
+
+  portalDivePeakTimer = setTimeout(() => {
+    portalDivePeakTimer = null;
+    onPeak?.();
+  }, 240);
+  portalDiveEndTimer = setTimeout(() => {
+    portalDiveEndTimer = null;
+    layer.classList.add('hidden');
+    canvasEl?.classList.remove('canvas-diving');
+  }, 580);
+}
+
+function playMapSwipe(label, onMid) {
+  const layer = document.getElementById('mapSwipeLayer');
+  const lblEl = document.getElementById('mapSwipeLabel');
+  const canvasEl = document.getElementById('vttCanvas');
+  if (!layer || !lblEl) {
+    onMid?.();
+    return;
+  }
+
+  if (mapSwipeMidTimer) clearTimeout(mapSwipeMidTimer);
+  if (mapSwipeEndTimer) clearTimeout(mapSwipeEndTimer);
+
+  lblEl.textContent = label || '';
+  layer.classList.add('hidden');
+  void layer.offsetWidth;
+  layer.classList.remove('hidden');
+
+  if (canvasEl) {
+    canvasEl.classList.remove('canvas-swiping');
+    void canvasEl.offsetWidth;
+    canvasEl.classList.add('canvas-swiping');
+  }
+
+  mapSwipeMidTimer = setTimeout(() => {
+    mapSwipeMidTimer = null;
+    onMid?.();
+  }, 210);
+  mapSwipeEndTimer = setTimeout(() => {
+    mapSwipeEndTimer = null;
+    layer.classList.add('hidden');
+    canvasEl?.classList.remove('canvas-swiping');
+  }, 540);
+}
+
+// ============================================================================
+// UNIFIED ROLL PAYLOAD EXECUTOR & DRAG-TO-MODIFY / MACRO BAR SYSTEM
+// ============================================================================
+function build2d6Expr(mod) {
+  const n = Math.round(Number(mod) || 0);
+  return n === 0 ? '2d6' : `2d6${formatSigned(n)}`;
+}
+
+function appendExtraMod(expr, delta) {
+  const clean = String(expr || '2d6').replace(/\s+/g, '');
+  const d = Math.round(Number(delta) || 0);
+  return d === 0 ? clean : `${clean}${formatSigned(d)}`;
+}
+
+function getCharWeaponDamageInfo(char) {
+  const inv = Array.isArray(char?.inventory) ? char.inventory : [];
+  let bonus = 0;
+  let piercing = 0;
+  for (const it of inv) {
+    if (it.equipped) {
+      bonus += Number(it.damage_bonus) || 0;
+      const p = parsePiercingFromTags(it.tags);
+      if (p > piercing) piercing = p;
+    }
+  }
+  const baseDie = char?.damageDie || '1d8';
+  const expr = bonus > 0 ? `${baseDie}+${bonus}` : baseDie;
+  return { expr, piercing };
+}
+
+async function executeCharacterDamageRoll(char, expr, piercing, targetMon, extraLabelNote = '') {
+  const actorName = char?.name || getMyNickname();
+  const res = await performRoll(
+    expr,
+    `${actorName} 피해${targetMon ? ` → ${targetMon.name}` : ''}${extraLabelNote}`,
+    false,
+    { dwCheck: false }
+  );
+  if (!res || !targetMon) return;
+  const calc = calculateArmorDamage(targetMon, res.total, piercing, false);
+  if (roomState.isGm || connMode === 'p2p') {
+    await adapter.applyMonsterDamage(targetMon.id, calc.nextHp, {
+      senderName: getMyNickname(),
+      type: 'damage',
+      text: `${targetMon.name} 피해 적용: 원본 ${calc.rawDamage} - 유효장갑 ${calc.effectiveArmor} (장갑 ${calc.armor}${calc.piercing ? ` - 관통 ${calc.piercing}` : ''}) = 최종 ${calc.finalDamage} 피해 (HP ${calc.prevHp} → ${calc.nextHp}/${calc.maxHp})`,
+      isSecret: false,
+      payload: { calc },
+    });
+  } else {
+    await adapter.sendMessage({
+      senderName: getMyNickname(),
+      type: 'damage',
+      text: `${targetMon.name} 피해 요청: 원본 ${calc.rawDamage} - 유효장갑 ${calc.effectiveArmor} (장갑 ${calc.armor}${calc.piercing ? ` - 관통 ${calc.piercing}` : ''}) = 최종 ${calc.finalDamage} 피해 (예상 HP ${calc.prevHp} → ${calc.nextHp}/${calc.maxHp}) · GM 확인 대기`,
+      isSecret: false,
+      payload: { calc, targetId: targetMon.id },
+    });
+    showToast('피해 적용 요청을 GM에게 전송했습니다.');
+  }
+}
+
+async function executeRollPayload(payload, extraMod = 0) {
+  if (!payload || typeof payload !== 'object') return;
+  const delta = Math.round(Number(extraMod) || 0);
+  const extraNoteStr = delta !== 0 ? `보정 ${formatSigned(delta)}` : '';
+  const extraBracket = extraNoteStr ? ` [${extraNoteStr}]` : '';
+  const kind = payload.kind || 'quick';
+
+  if (kind === 'stat') {
+    const ch = (payload.charId ? roomState.characters.find((c) => c.id === payload.charId) : null) || getMyActiveCharacter();
+    const statKey = String(payload.statKey || 'STR').slice(0, 12);
+    const baseMod = ch ? dwStatModifier(ch.stats?.[statKey] ?? 10) : (Number(payload.mod) || 0);
+    const condInfo = getCharConditionMod(ch, statKey);
+    const totalMod = baseMod + condInfo.bonus + delta;
+    const notes = [condInfo.note, extraNoteStr].filter(Boolean);
+    const noteStr = notes.length ? ` [${notes.join(', ')}]` : '';
+    const actorName = ch?.name || getMyNickname();
+    await performRoll(build2d6Expr(totalMod), `${actorName} · ${statKey} 판정${noteStr}`, secretRollMode, { dwCheck: true });
+    return;
+  }
+
+  if (kind === 'move' || kind === 'rulesMove') {
+    const ch = (payload.charId ? roomState.characters.find((c) => c.id === payload.charId) : null) || getMyActiveCharacter();
+    const basicList = rulesData?.basicMoves || [];
+    const charMoves = Array.isArray(ch?.moves) ? ch.moves : [];
+    const move = (kind === 'rulesMove' || payload.isBasic)
+      ? (basicList.find((m) => m.id === payload.moveId) || charMoves.find((m) => m.id === payload.moveId))
+      : (charMoves.find((m) => m.id === payload.moveId) || basicList.find((m) => m.id === payload.moveId));
+    const moveNameRaw = move?.name || payload.moveName || payload.label || '액션';
+    let statKey = String(payload.statKey || move?.stat || 'STR').toUpperCase();
+    if (statKey === 'CHOICE') {
+      if (ch?.stats) {
+        statKey = STAT_KEYS.reduce((best, sk) => ((Number(ch.stats[sk]) || 0) > (Number(ch.stats[best]) || 0) ? sk : best), 'DEX');
+      } else {
+        statKey = 'DEX';
+      }
+    }
+    statKey = statKey.slice(0, 12);
+    const baseMod = ch ? dwStatModifier(ch.stats?.[statKey] ?? 10) : (Number(payload.mod) || 0);
+    const condInfo = getCharConditionMod(ch, statKey);
+    const totalMod = baseMod + condInfo.bonus + delta;
+    const notes = [condInfo.note, extraNoteStr].filter(Boolean);
+    const noteStr = notes.length ? ` [${notes.join(', ')}]` : '';
+    const actorName = ch?.name || getMyNickname();
+    try {
+      const result = rollExpression(build2d6Expr(totalMod), { ruleset: 'dungeon_world', dwCheck: true });
+      const breakdown = formatRollBreakdown(result);
+      const outcomes = move?.outcomes || {};
+      const outcomeText = result.dwOutcome?.tier === 'success'
+        ? outcomes.success_10
+        : result.dwOutcome?.tier === 'partial'
+          ? outcomes.partial_7_9
+          : outcomes.miss_6;
+      await adapter.sendMessage({
+        senderName: getMyNickname(),
+        type: 'move',
+        text: `${actorName} · ${moveNameRaw} (${statKey})${noteStr} → ${breakdown}`,
+        isSecret: secretRollMode,
+        payload: {
+          expression: result.expression,
+          total: result.total,
+          breakdown,
+          moveName: `${actorName} · ${moveNameRaw}${noteStr}`.slice(0, 80),
+          statKey,
+          dwOutcome: result.dwOutcome,
+          outcomeText: String(outcomeText || '').slice(0, 600),
+        },
+      });
+    } catch (err) {
+      showToast(err.message, 3200);
+    }
+    return;
+  }
+
+  if (kind === 'damage' || kind === 'battleDamage') {
+    const ch = (payload.charId ? roomState.characters.find((c) => c.id === payload.charId) : null) || getMyActiveCharacter();
+    let baseExpr = payload.expression || '1d8';
+    let piercing = Number(payload.piercing) || 0;
+    if (kind === 'battleDamage' && ch) {
+      const info = getCharWeaponDamageInfo(ch);
+      baseExpr = info.expr;
+      piercing = info.piercing;
+    }
+    const expr = appendExtraMod(baseExpr, delta);
+    if (!ch) {
+      await performRoll(expr, `${payload.label || '피해 굴림'}${extraBracket}`, false, { dwCheck: false });
+      return;
+    }
+    await executeCharacterDamageRoll(ch, expr, piercing, getTargetMonster(), extraBracket);
+    return;
+  }
+
+  if (kind === 'monsterDamage') {
+    if (!roomState.isGm) {
+      showToast('몬스터 피해 굴림은 GM 전용입니다.');
+      return;
+    }
+    const pierce = Number(payload.piercing) || 0;
+    const expr = appendExtraMod(payload.expression || '1d6', delta);
+    const label = `${payload.label || '몬스터 피해'}${pierce ? ` (관통 ${pierce})` : ''}${extraBracket}`;
+    await performRoll(expr, label, secretRollMode, { dwCheck: false });
+    return;
+  }
+
+  if (kind === 'battle2d6') {
+    const ch = getMyActiveCharacter();
+    const condInfo = getCharConditionMod(ch, null);
+    const totalMod = condInfo.bonus + delta;
+    const notes = [condInfo.note, extraNoteStr].filter(Boolean);
+    const noteStr = notes.length ? ` [${notes.join(', ')}]` : '';
+    await performRoll(build2d6Expr(totalMod), `배틀 판정${noteStr}`, secretRollMode, { dwCheck: true });
+    return;
+  }
+
+  const expr = appendExtraMod(payload.expression || '2d6', delta);
+  await performRoll(expr, `${payload.label || payload.expression || '주사위'}${extraBracket}`, secretRollMode);
+}
+
+function macroStorageKey() {
+  const code = roomState.session?.code || roomState.session?.id || 'default';
+  return `vtt_macros_v1_${code}`;
+}
+
+function loadMacros() {
+  try {
+    const raw = localStorage.getItem(macroStorageKey());
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.slice(0, 12) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveMacros(list) {
+  try {
+    localStorage.setItem(macroStorageKey(), JSON.stringify(list.slice(0, 12)));
+  } catch {}
+}
+
+function macroDedupKey(p) {
+  return `${p.kind || ''}|${p.charId || ''}|${p.moveId || ''}|${p.statKey || ''}|${p.expression || ''}|${p.label || ''}`;
+}
+
+function addMacro(payload) {
+  if (!payload || typeof payload !== 'object') return;
+  const list = loadMacros();
+  const key = macroDedupKey(payload);
+  if (list.some((m) => macroDedupKey(m) === key)) {
+    showToast('이미 저장된 매크로입니다.');
+    return;
+  }
+  if (list.length >= 12) {
+    list.shift();
+  }
+  list.push(payload);
+  saveMacros(list);
+  renderMacroBar();
+  showToast(`매크로 저장: ${payload.label || payload.moveName || payload.expression}`);
+}
+
+function shortMacroTitle(m) {
+  if (m.kind === 'stat') return `${m.statKey || 'STAT'}`;
+  if (m.kind === 'move' || m.kind === 'rulesMove') {
+    const base = String(m.moveName || m.label || '액션').split('(')[0].trim();
+    return base.length > 10 ? `${base.slice(0, 10)}…` : base;
+  }
+  if (m.kind === 'damage' || m.kind === 'battleDamage') return '피해';
+  if (m.kind === 'monsterDamage') {
+    const raw = String(m.label || '몬스터 피해');
+    return raw.length > 10 ? `${raw.slice(0, 10)}…` : raw;
+  }
+  return String(m.label || m.expression || '굴림').slice(0, 10);
+}
+
+function renderMacroBar() {
+  const bar = document.getElementById('macroBar');
+  if (!bar) return;
+  const list = loadMacros();
+  if (list.length === 0) {
+    bar.innerHTML = '<span class="macro-empty-hint" id="macroEmptyHint">판정 버튼을 여기로 끌어와 매크로 저장</span>';
+    return;
+  }
+  bar.innerHTML = list.map((m, idx) => {
+    const json = JSON.stringify(m);
+    const title = m.label || m.moveName || m.expression || '매크로';
+    return `
+      <span class="macro-chip" draggable="true" data-drag-roll='${esc(json)}' data-macro-idx="${idx}" title="${esc(title)} (클릭 실행 · 드래그 → −2~+2 보정)">
+        <span class="macro-text">${esc(shortMacroTitle(m))}</span>
+        <button type="button" class="macro-del" data-macro-del="${idx}" title="삭제" aria-label="매크로 삭제">✕</button>
+      </span>
+    `;
+  }).join('');
+
+  bar.querySelectorAll('.macro-chip').forEach((chip) => {
+    chip.addEventListener('click', (e) => {
+      if (e.target.closest('.macro-del')) return;
+      const item = list[Number(chip.dataset.macroIdx)];
+      if (item) executeRollPayload(item, 0);
+    });
+  });
+  bar.querySelectorAll('[data-macro-del]').forEach((delBtn) => {
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const idx = Number(delBtn.dataset.macroDel);
+      const next = list.filter((_, i) => i !== idx);
+      saveMacros(next);
+      renderMacroBar();
+    });
+  });
+}
+
+function initRollDragSystem() {
+  if (rollDragSystemBound) return;
+  rollDragSystemBound = true;
+
+  const dropOverlay = document.getElementById('rollModDropOverlay');
+  const dropHint = document.getElementById('rollModHint');
+  const macroBar = document.getElementById('macroBar');
+
+  const clearDragUi = () => {
+    dropOverlay?.classList.add('hidden');
+    macroBar?.classList.remove('drag-over', 'drag-ready');
+    document.querySelectorAll('.roll-mod-slot.drag-over').forEach((el) => el.classList.remove('drag-over'));
+  };
+
+  const readDropPayload = (e) => {
+    if (activeDraggedRoll) return activeDraggedRoll;
+    const raw = e.dataTransfer?.getData('application/x-vtt-roll');
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  };
+
+  document.addEventListener('dragstart', (e) => {
+    const el = e.target?.closest?.('[data-drag-roll]');
+    if (!el || el.disabled) return;
+    let payload = null;
+    try {
+      payload = JSON.parse(el.dataset.dragRoll);
+    } catch {
+      return;
+    }
+    if (!payload || typeof payload !== 'object') return;
+    activeDraggedRoll = payload;
+    try {
+      e.dataTransfer.setData('application/x-vtt-roll', el.dataset.dragRoll);
+      e.dataTransfer.setData('text/plain', payload.label || payload.expression || 'roll');
+      e.dataTransfer.effectAllowed = 'copy';
+    } catch {}
+    if (dropHint) {
+      dropHint.textContent = `[${payload.label || payload.moveName || '판정'}] 중앙 칸에 놓아 1회 보정 · 우측 매크로 바에 놓아 저장`;
+    }
+    dropOverlay?.classList.remove('hidden');
+    macroBar?.classList.add('drag-ready');
+  });
+
+  document.addEventListener('dragend', () => {
+    activeDraggedRoll = null;
+    clearDragUi();
+  });
+
+  document.querySelectorAll('.roll-mod-slot').forEach((slot) => {
+    slot.addEventListener('dragover', (e) => {
+      if (!activeDraggedRoll) return;
+      e.preventDefault();
+      slot.classList.add('drag-over');
+    });
+    slot.addEventListener('dragleave', () => {
+      slot.classList.remove('drag-over');
+    });
+    slot.addEventListener('drop', (e) => {
+      const payload = readDropPayload(e);
+      if (!payload) return;
+      e.preventDefault();
+      const mod = Number(slot.dataset.dropMod) || 0;
+      activeDraggedRoll = null;
+      clearDragUi();
+      executeRollPayload(payload, mod);
+    });
+  });
+
+  if (macroBar) {
+    macroBar.addEventListener('dragover', (e) => {
+      if (!activeDraggedRoll) return;
+      e.preventDefault();
+      macroBar.classList.add('drag-over');
+    });
+    macroBar.addEventListener('dragleave', (e) => {
+      if (!macroBar.contains(e.relatedTarget)) {
+        macroBar.classList.remove('drag-over');
+      }
+    });
+    macroBar.addEventListener('drop', (e) => {
+      const payload = readDropPayload(e);
+      if (!payload) return;
+      e.preventDefault();
+      activeDraggedRoll = null;
+      clearDragUi();
+      addMacro(payload);
+    });
+  }
+}
+

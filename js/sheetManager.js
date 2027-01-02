@@ -160,10 +160,21 @@ export function renderCharacterSheet(containerEl, ctx) {
     const isChoice = stat === 'CHOICE';
     const mod = isChoice ? null : dwStatModifier(char.stats?.[stat] ?? 10);
     const showPicker = activeMovePickerId === mv.id;
+    const dragPayload = JSON.stringify({
+      kind: 'move',
+      charId: char.id,
+      moveId: mv.id,
+      isBasic,
+      moveName: mv.name,
+      statKey: isChoice ? 'STR' : stat,
+      mod: mod ?? 0,
+      label: `${char.name} · ${mv.name}`,
+      expression: `2d6${formatSigned(mod ?? 0)}`,
+    });
     return `
       <div class="move-item">
         <div class="move-item-head">
-          <button type="button" class="move-roll-btn touch-btn" data-mv-id="${esc(mv.id)}" data-mv-basic="${isBasic ? '1' : '0'}" ${!canEdit ? 'disabled' : ''}>
+          <button type="button" class="move-roll-btn touch-btn" draggable="${canEdit ? 'true' : 'false'}" data-drag-roll='${esc(dragPayload)}' data-mv-id="${esc(mv.id)}" data-mv-basic="${isBasic ? '1' : '0'}" ${!canEdit ? 'disabled' : ''}>
             <span class="move-name">${esc(mv.name)}</span>
             <span class="move-stat-pill">${isChoice ? '능력치 선택' : `${esc(stat)} ${formatSigned(mod)}`}</span>
           </button>
@@ -171,11 +182,24 @@ export function renderCharacterSheet(containerEl, ctx) {
         <div class="move-trigger">${esc(mv.trigger || mv.description || '')}</div>
         ${showPicker ? `
           <div class="stat-choice-row">
-            ${STAT_KEYS.map((sk) => `
-              <button type="button" class="btn btn-sm stat-choice-btn" data-choice-mv="${esc(mv.id)}" data-choice-basic="${isBasic ? '1' : '0'}" data-choice-stat="${sk}">
-                ${sk} ${formatSigned(dwStatModifier(char.stats?.[sk] ?? 10))}
-              </button>
-            `).join('')}
+            ${STAT_KEYS.map((sk) => {
+              const skMod = dwStatModifier(char.stats?.[sk] ?? 10);
+              const choiceDrag = JSON.stringify({
+                kind: 'move',
+                charId: char.id,
+                moveId: mv.id,
+                isBasic,
+                moveName: mv.name,
+                statKey: sk,
+                mod: skMod,
+                label: `${char.name} · ${mv.name} (${sk})`,
+                expression: `2d6${formatSigned(skMod)}`,
+              });
+              return `
+              <button type="button" class="btn btn-sm stat-choice-btn" draggable="${canEdit ? 'true' : 'false'}" data-drag-roll='${esc(choiceDrag)}' data-choice-mv="${esc(mv.id)}" data-choice-basic="${isBasic ? '1' : '0'}" data-choice-stat="${sk}" title="${esc(sk)} 판정 (드래그 → 매크로/보정)">
+                ${sk} ${formatSigned(skMod)}
+              </button>`;
+            }).join('')}
           </div>
         ` : ''}
       </div>
@@ -264,22 +288,23 @@ export function renderCharacterSheet(containerEl, ctx) {
           ${dmgBonus > 0 ? `<span class="tiny-tag">장비 +${dmgBonus}</span>` : ''}
           ${weaponPierce > 0 ? `<span class="tiny-tag warn">관통 ${weaponPierce}</span>` : ''}
         </div>
-        <button type="button" class="btn btn-sm btn-danger touch-btn" id="cs-roll-damage" ${!canEdit ? 'disabled' : ''}>
+        <button type="button" class="btn btn-sm btn-danger touch-btn" id="cs-roll-damage" draggable="${canEdit ? 'true' : 'false'}" data-drag-roll='${esc(JSON.stringify({ kind: 'damage', charId: char.id, label: `${char.name} 피해`, expression: dmgExpr, piercing: weaponPierce }))}' ${!canEdit ? 'disabled' : ''}>
           피해 굴림${targetMonster ? ` → ${esc(targetMonster.name)}` : ''}
         </button>
       </div>
 
       <div class="sheet-section">
-        <div class="sheet-section-title">6대 능력치 (클릭 시 2d6 + 수정치)</div>
+        <div class="sheet-section-title">6대 능력치 (클릭 판정 · 드래그 → 매크로/보정)</div>
         <div class="stats-grid">
           ${STAT_KEYS.map((sk) => {
             const val = Number(char.stats?.[sk] ?? 10);
             const mod = dwStatModifier(val);
+            const statDrag = JSON.stringify({ kind: 'stat', charId: char.id, statKey: sk, mod, label: `${char.name} · ${sk}`, expression: `2d6${formatSigned(mod)}` });
             return `
               <div class="stat-cell">
                 <div class="stat-key">${esc(sk)}</div>
                 <input type="number" class="stat-score-input" data-stat-input="${sk}" min="1" max="24" value="${val}" ${!canEdit ? 'disabled' : ''} />
-                <button type="button" class="stat-roll-btn touch-btn" data-stat-roll="${sk}" title="${esc(STAT_LABELS[sk])} 판정" ${!canEdit ? 'disabled' : ''}>
+                <button type="button" class="stat-roll-btn touch-btn" draggable="${canEdit ? 'true' : 'false'}" data-drag-roll='${esc(statDrag)}' data-stat-roll="${sk}" title="${esc(STAT_LABELS[sk])} 판정 (드래그하여 매크로 저장 또는 중앙 -2~+2 보정)" ${!canEdit ? 'disabled' : ''}>
                   ${formatSigned(mod)}
                 </button>
               </div>

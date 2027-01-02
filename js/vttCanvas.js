@@ -651,6 +651,35 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
         ctx.fillText(label, 0, py + ph / 2 + 0.5);
       }
 
+      // Active Status Condition pills above nameplate
+      const conds = Array.isArray(tok.conditions) ? tok.conditions.slice(0, 4) : [];
+      if (conds.length > 0) {
+        const badgeText = conds.map((c) => {
+          const map = {
+            weak: '허약', shaky: '떨림', sick: '병듦', stunned: '혼란', confused: '당황', scarred: '상처',
+            all_m1: '전체-1', all_p1: '전체+1', all_m2: '전체-2', all_p2: '전체+2',
+          };
+          return map[c] || c;
+        }).join(' · ');
+        ctx.font = '800 10px -apple-system, BlinkMacSystemFont, "Noto Sans KR", sans-serif';
+        const ctw = ctx.measureText(badgeText).width;
+        const cpw = ctw + 12;
+        const cph = 16;
+        const cpy = -r - 42;
+        const hasBuff = conds.some((c) => c === 'all_p1' || c === 'all_p2');
+        const hasDebuff = conds.some((c) => c !== 'all_p1' && c !== 'all_p2');
+        ctx.fillStyle = hasDebuff ? 'rgba(185, 28, 28, 0.92)' : (hasBuff ? 'rgba(21, 128, 61, 0.92)' : 'rgba(180, 83, 9, 0.92)');
+        drawRoundedRect(-cpw / 2, cpy, cpw, cph, 8);
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badgeText, 0, cpy + cph / 2 + 0.5);
+      }
+
       // Mini HP bar (bottom)
       const maxHp = Number(tok.maxHp) || 0;
       if (maxHp > 0) {

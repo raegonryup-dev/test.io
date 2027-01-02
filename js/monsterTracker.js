@@ -94,8 +94,22 @@ export function renderMonsterTracker(containerEl, ctx) {
           </div>
 
           ${isGm ? `
+            <div class="gm-mon-edit-row" style="display:flex; gap:5px; align-items:center; flex-wrap:wrap; margin:6px 0;">
+              <label style="font-size:11px; color:var(--text-muted); display:flex; align-items:center; gap:3px;">HP
+                <input type="number" class="input-sm" data-mon-edit-hp="${esc(m.id)}" min="0" max="9999" value="${Number(m.hp) || 0}" style="width:52px;" />
+              </label>
+              <label style="font-size:11px; color:var(--text-muted); display:flex; align-items:center; gap:3px;">/
+                <input type="number" class="input-sm" data-mon-edit-max="${esc(m.id)}" min="1" max="9999" value="${Number(m.maxHp) || 1}" style="width:52px;" />
+              </label>
+              <label style="font-size:11px; color:var(--text-muted); display:flex; align-items:center; gap:3px;">장갑
+                <input type="number" class="input-sm" data-mon-edit-armor="${esc(m.id)}" min="0" max="50" value="${Number(m.armor) || 0}" style="width:46px;" />
+              </label>
+              <label style="font-size:11px; color:var(--text-muted); display:flex; align-items:center; gap:3px;">피해
+                <input type="text" class="input-sm" data-mon-edit-die="${esc(m.id)}" value="${esc(m.damageDie || '1d6')}" style="width:54px;" />
+              </label>
+            </div>
             <div class="gm-monster-actions">
-              <button type="button" class="btn btn-sm" data-mt-roll="${esc(m.id)}">피해 굴림</button>
+              <button type="button" class="btn btn-sm" draggable="true" data-drag-roll='${esc(JSON.stringify({ kind: 'monsterDamage', label: `${m.name} 피해`, expression: m.damageDie || '1d6', piercing: monPierce }))}' data-mt-roll="${esc(m.id)}">피해 굴림</button>
               <button type="button" class="btn btn-sm" data-mt-heal="${esc(m.id)}">HP +3</button>
             </div>
             ${moves.length ? `
@@ -147,6 +161,27 @@ export function renderMonsterTracker(containerEl, ctx) {
   });
 
   if (isGm) {
+    containerEl.querySelectorAll('[data-mon-edit-hp], [data-mon-edit-max], [data-mon-edit-armor], [data-mon-edit-die]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const id = inp.dataset.monEditHp || inp.dataset.monEditMax || inp.dataset.monEditArmor || inp.dataset.monEditDie;
+        const mon = monsters.find((m) => m.id === id);
+        if (!mon) return;
+        const isHpEdit = Boolean(inp.dataset.monEditHp);
+        const rawHpVal = Number(containerEl.querySelector(`[data-mon-edit-hp="${id}"]`)?.value);
+        const rawMaxVal = Number(containerEl.querySelector(`[data-mon-edit-max="${id}"]`)?.value);
+        const rawHp = Math.max(0, Math.min(9999, Number.isFinite(rawHpVal) ? Math.round(rawHpVal) : (Number(mon.hp) || 0)));
+        let maxHp = Math.max(1, Math.min(9999, Number.isFinite(rawMaxVal) && rawMaxVal > 0 ? Math.round(rawMaxVal) : (Number(mon.maxHp) || 1)));
+        if (isHpEdit && rawHp > maxHp) {
+          maxHp = Math.min(9999, rawHp);
+        }
+        const hp = Math.max(0, Math.min(maxHp, rawHp));
+        const armorRaw = Number(containerEl.querySelector(`[data-mon-edit-armor="${id}"]`)?.value);
+        const armor = Math.max(0, Math.min(50, Number.isFinite(armorRaw) ? Math.round(armorRaw) : (Number(mon.armor) || 0)));
+        const damageDie = String(containerEl.querySelector(`[data-mon-edit-die="${id}"]`)?.value || mon.damageDie || '1d6').trim();
+        ctx.onUpdateMonster?.({ ...mon, hp, maxHp, armor, damageDie });
+      });
+    });
+
     containerEl.querySelectorAll('[data-mt-del]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const mon = monsters.find((m) => m.id === btn.dataset.mtDel);
