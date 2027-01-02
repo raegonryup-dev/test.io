@@ -1661,31 +1661,13 @@ export function playCinematicDice3D(opts = {}) {
     return playArcaneClockWisCutscene(opts);
   }
 
+  // Route STR rolls -> Dedicated HiDPI 2D Forge Weapon-Enhancement Cutscene
+  if (themeKey === 'STR') {
+    return playForgeStrCutscene(opts);
+  }
+
   const ctx = initSharedGL();
   if (!ctx) return null;
-
-  // Route STR rolls -> Dedicated 3D Forge Weapon-Enhancement Cutscene
-  if (themeKey === 'STR') {
-    const forgeHelpers = {
-      normalizeSideKey,
-      getOrBuildGLMesh,
-      createProgram,
-      makeBuf,
-      uploadAtlasTexture,
-      useAttribLayout,
-      mat4Perspective,
-      mat4LookAt,
-      mat4Mul,
-      mat4FromPosQuatScale,
-      quatFromAxisAngle,
-      quatMul,
-      faceTargetQuaternion,
-      esc,
-      buildCritEmblemHtml,
-      makeRng,
-    };
-    return playForgeStrCutscene(ctx, opts, forgeHelpers);
-  }
 
   const {
     msg,

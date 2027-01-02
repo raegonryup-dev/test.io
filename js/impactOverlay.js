@@ -6,7 +6,7 @@
 
 import { playDiceRollStart, playDieStop, playOutcomeSound } from './soundFx.js?v=vtt14';
 import { resolveRollTheme } from './rollThemes.js?v=vtt14';
-import { playCinematicDice3D } from './cinematicDice3D.js?v=vtt17';
+import { playCinematicDice3D } from './cinematicDice3D.js?v=vtt18';
 
 function esc(str) {
   return String(str ?? '').replace(/[&<>"']/g, (c) => ({
