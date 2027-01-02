@@ -14,7 +14,7 @@ import {
   playOutcomeSound,
 } from './soundFx.js?v=vtt14';
 import { playForgeStrCutscene } from './cinemaForge3D.js?v=vtt14';
-import { playArcaneClockWisCutscene } from './cinemaClockWis.js?v=vtt15';
+import { playArcaneClockWisCutscene } from './cinemaClockWis.js?v=vtt16';
 
 // ============================================================================
 // PURE 3D MATH & QUATERNION HELPERS (EXPORTED FOR UNIT VERIFICATION)

@@ -91,7 +91,7 @@ export function buildWisClockTimeline(diceList = [], sides = 6) {
       toVal: targetVal,
     });
 
-    const dieEndMs = beatTime + 620 + postStallHoldMs;
+    const dieEndMs = beatTime + (targetVal >= maxFace ? 900 : 620) + postStallHoldMs;
     dicePlans.push({
       idx: i,
       targetVal,
@@ -146,6 +146,8 @@ export function sampleWisNeedleState(diePlan, globalMs) {
   let shakeAmp = 0;
   let isStallHit = false;
   let stallBurst = 0;
+  let isMaxOverdrive = false;
+  let overdriveGlow = 0;
 
   for (const b of diePlan.beats) {
     const dt = globalMs - b.timeMs;
@@ -173,42 +175,66 @@ export function sampleWisNeedleState(diePlan, globalMs) {
       }
     } else if (b.type === 'stall') {
       currentVal = b.toVal;
-      phase = 'stall';
-      const lurchRad = 0.165; // ~9.5 deg fake advance lurch forward!
-      if (dt < 75) {
-        // Lunge forward as if moving to next tick
-        const u = easeOutCubic(dt / 75);
-        angle = targetAngle + lurchRad * u;
-        litAngle = Math.min(START_ANGLE + FULL_CIRCLE - 0.01, Math.max(targetAngle, angle));
-        shakeAmp = 2.0 * u;
-      } else if (dt < 620) {
-        // Hit arcane barrier "탁!" -> snap back with rapid damped spring vibration
+      if (b.toVal >= maxFace) {
+        // MAX (6) OVERDRIVE: spin super fast around the full circle & illuminate 100% with electric blue glow!
         isStallHit = true;
-        const u = (dt - 75) / 545;
-        const recoil = Math.exp(-u * 6.2) * Math.cos(u * 66.0) * 0.095;
-        const bounceBack = Math.exp(-u * 9.0) * 0.055;
-        angle = targetAngle + recoil + bounceBack;
-        litAngle = targetAngle;
-        stallBurst = Math.max(0, 1 - (dt - 75) / 420);
-        shakeAmp = 8.5 * Math.exp(-(dt - 75) / 130);
+        isMaxOverdrive = true;
+        litAngle = START_ANGLE + FULL_CIRCLE;
+        if (dt < 900) {
+          const u = dt / 900;
+          const eased = easeOutCubic(u);
+          angle = targetAngle + FULL_CIRCLE * 5 * eased; // 5 blazing clockwise revolutions!
+          phase = 'overdrive';
+          overdriveGlow = 0.65 + 0.35 * Math.sin(u * Math.PI);
+          shakeAmp = 14.0 * (1 - u * 0.55);
+          stallBurst = 1 - u * 0.4;
+        } else {
+          angle = targetAngle;
+          phase = 'locked';
+          overdriveGlow = 0.85;
+          shakeAmp = 0;
+          stallBurst = 0;
+        }
       } else {
-        isStallHit = true;
-        angle = targetAngle;
-        litAngle = targetAngle;
-        phase = 'locked';
+        phase = 'stall';
+        const lurchRad = 0.165; // ~9.5 deg fake advance lurch forward!
+        if (dt < 75) {
+          // Lunge forward as if moving to next tick
+          const u = easeOutCubic(dt / 75);
+          angle = targetAngle + lurchRad * u;
+          litAngle = Math.min(START_ANGLE + FULL_CIRCLE, Math.max(targetAngle, angle));
+          shakeAmp = 2.0 * u;
+        } else if (dt < 620) {
+          // Hit arcane barrier "탁!" -> snap back with rapid damped spring vibration
+          isStallHit = true;
+          const u = (dt - 75) / 545;
+          const recoil = Math.exp(-u * 6.2) * Math.cos(u * 66.0) * 0.095;
+          const bounceBack = Math.exp(-u * 9.0) * 0.055;
+          angle = targetAngle + recoil + bounceBack;
+          litAngle = targetAngle;
+          stallBurst = Math.max(0, 1 - (dt - 75) / 420);
+          shakeAmp = 8.5 * Math.exp(-(dt - 75) / 130);
+        } else {
+          isStallHit = true;
+          angle = targetAngle;
+          litAngle = targetAngle;
+          phase = 'locked';
+        }
       }
     }
   }
 
   return {
     angle,
-    litAngle: clamp(litAngle, -Math.PI + 0.035, 0.06),
+    litAngle: clamp(litAngle, START_ANGLE + 0.035, START_ANGLE + FULL_CIRCLE),
     activeStepVal: currentVal,
     tierNorm: clamp((currentVal - 1) / Math.max(1, maxFace - 1), 0, 1),
     phase,
     shakeAmp,
     isStallHit,
     stallBurst,
+    isMaxOverdrive,
+    overdriveGlow,
   };
 }
 
@@ -852,19 +878,35 @@ export function playArcaneClockWisCutscene(opts = {}) {
         if (ns.litAngle > START_ANGLE + 0.01) {
           ctx2d.save();
           ctx2d.beginPath();
-          ctx2d.moveTo(cxS, cyS);
-          ctx2d.arc(cxS, cyS, screenR * 1.28, START_ANGLE, ns.litAngle, false);
+          if (ns.isMaxOverdrive || ns.litAngle >= START_ANGLE + FULL_CIRCLE - 0.005) {
+            ctx2d.arc(cxS, cyS, screenR * 1.28, 0, FULL_CIRCLE);
+          } else {
+            ctx2d.moveTo(cxS, cyS);
+            ctx2d.arc(cxS, cyS, screenR * 1.28, START_ANGLE, ns.litAngle, false);
+          }
           ctx2d.closePath();
           ctx2d.clip();
 
           ctx2d.drawImage(dialObj.lit, dx, dy, drawW, drawH);
 
+          // Full-circle electric blue awakening wash when 6 (MAX) triggers overdrive!
+          if (ns.isMaxOverdrive && ns.overdriveGlow > 0.02) {
+            const blueGrad = ctx2d.createRadialGradient(cxS, cyS, screenR * 0.05, cxS, cyS, screenR * 1.15);
+            blueGrad.addColorStop(0, `rgba(186, 230, 253, ${0.42 * ns.overdriveGlow})`);
+            blueGrad.addColorStop(0.55, `rgba(56, 189, 248, ${0.34 * ns.overdriveGlow})`);
+            blueGrad.addColorStop(1, `rgba(37, 99, 235, ${0.22 * ns.overdriveGlow})`);
+            ctx2d.fillStyle = blueGrad;
+            ctx2d.fillRect(cxS - screenR * 1.3, cyS - screenR * 1.3, screenR * 2.6, screenR * 2.6);
+          }
+
           // Animated counter-rotating inner sacred ring strictly inside the lit swept sector
           ctx2d.save();
           ctx2d.translate(cxS, cyS);
-          ctx2d.rotate(-sec * (0.28 + ns.tierNorm * 0.55));
-          ctx2d.strokeStyle = `rgba(125, 211, 252, ${0.32 + ns.tierNorm * 0.48})`;
-          ctx2d.lineWidth = 2.0;
+          ctx2d.rotate(-sec * (ns.isMaxOverdrive ? 3.8 : (0.28 + ns.tierNorm * 0.55)));
+          ctx2d.strokeStyle = ns.isMaxOverdrive
+            ? `rgba(125, 211, 252, ${0.72 + 0.28 * Math.sin(sec * 18)})`
+            : `rgba(125, 211, 252, ${0.32 + ns.tierNorm * 0.48})`;
+          ctx2d.lineWidth = ns.isMaxOverdrive ? 3.0 : 2.0;
           ctx2d.setLineDash([12, 8]);
           ctx2d.beginPath();
           ctx2d.arc(0, 0, screenR * 0.46, 0, Math.PI * 2);
@@ -873,16 +915,18 @@ export function playArcaneClockWisCutscene(opts = {}) {
           ctx2d.restore();
 
           // Crackling lightning filaments inside swept sector at higher tiers (step >= 4)
-          if (ns.tierNorm >= 0.55) {
-            ctx2d.strokeStyle = `rgba(224, 242, 254, ${0.42 + 0.35 * Math.sin(sec * 28)})`;
-            ctx2d.lineWidth = 1.6 + ns.tierNorm * 1.4;
-            const arcSpan = ns.litAngle - START_ANGLE;
+          if (ns.tierNorm >= 0.55 || ns.isMaxOverdrive) {
+            ctx2d.strokeStyle = ns.isMaxOverdrive
+              ? `rgba(186, 230, 253, ${0.65 + 0.35 * Math.sin(sec * 36)})`
+              : `rgba(224, 242, 254, ${0.42 + 0.35 * Math.sin(sec * 28)})`;
+            ctx2d.lineWidth = ns.isMaxOverdrive ? 2.6 : (1.6 + ns.tierNorm * 1.4);
+            const arcSpan = ns.isMaxOverdrive ? FULL_CIRCLE : (ns.litAngle - START_ANGLE);
             for (let ln = 0; ln < 2; ln += 1) {
               ctx2d.beginPath();
               for (let k = 0; k <= 8; k += 1) {
                 const frac = k / 8;
                 const a = START_ANGLE + arcSpan * frac;
-                const jitter = (k === 0 || k === 8) ? 0 : Math.sin(sec * 42 + k * 7.3 + ln * 13) * (8 + ns.tierNorm * 10);
+                const jitter = (!ns.isMaxOverdrive && (k === 0 || k === 8)) ? 0 : Math.sin(sec * 42 + k * 7.3 + ln * 13) * (8 + ns.tierNorm * 10);
                 const rr = screenR * (0.745 - ln * 0.16) + jitter;
                 const px = cxS + Math.cos(a) * rr;
                 const py = cyS + Math.sin(a) * rr;
@@ -896,10 +940,10 @@ export function playArcaneClockWisCutscene(opts = {}) {
 
           // Razor-sharp luminous dividing beam right along the needle edge
           ctx2d.save();
-          ctx2d.strokeStyle = 'rgba(253, 230, 138, 0.72)';
-          ctx2d.shadowColor = '#c084fc';
-          ctx2d.shadowBlur = 16;
-          ctx2d.lineWidth = 2.6;
+          ctx2d.strokeStyle = ns.isMaxOverdrive ? 'rgba(186, 230, 253, 0.92)' : 'rgba(253, 230, 138, 0.72)';
+          ctx2d.shadowColor = ns.isMaxOverdrive ? '#38bdf8' : '#c084fc';
+          ctx2d.shadowBlur = ns.isMaxOverdrive ? 24 : 16;
+          ctx2d.lineWidth = ns.isMaxOverdrive ? 3.6 : 2.6;
           ctx2d.beginPath();
           ctx2d.moveTo(cxS, cyS);
           ctx2d.lineTo(cxS + Math.cos(ns.angle) * screenR * 0.99, cyS + Math.sin(ns.angle) * screenR * 0.99);
