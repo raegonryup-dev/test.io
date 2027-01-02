@@ -1,14 +1,15 @@
 // Main Application Controller for Web TRPG VTT Platform (Dungeon World + D&D Extensible)
 import { loadRuleset, applyCustomJsonOverride, rebuildRulesetIndexes, formatSigned, dwStatModifier, parsePiercingFromTags, STAT_KEYS } from './rulesLoader.js';
 import { parseCommand, rollExpression, formatRollBreakdown } from './diceEngine.js';
-import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt9';
-import { renderCharacterSheet, createDefaultCharacter } from './sheetManager.js?v=vtt9';
-import { renderMonsterTracker, calculateArmorDamage } from './monsterTracker.js?v=vtt9';
+import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt10';
+import { renderCharacterSheet, createDefaultCharacter } from './sheetManager.js?v=vtt10';
+import { renderMonsterTracker, calculateArmorDamage } from './monsterTracker.js?v=vtt10';
 import { buildSessionMarkdown, buildSessionText, downloadTextFile } from './exporter.js';
-import { createFirebaseAdapter } from './realtimeFirebase.js?v=vtt9';
-import { createP2PAdapter } from './realtimeP2P.js?v=vtt9';
-import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound, playPingSound } from './soundFx.js?v=vtt9';
-import { enqueueImpactRoll } from './impactOverlay.js?v=vtt9';
+import { createFirebaseAdapter } from './realtimeFirebase.js?v=vtt10';
+import { createP2PAdapter } from './realtimeP2P.js?v=vtt10';
+import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound, playPingSound } from './soundFx.js?v=vtt10';
+import { enqueueImpactRoll } from './impactOverlay.js?v=vtt10';
+import { resolveRollTheme, getRollTheme } from './rollThemes.js?v=vtt10';
 
 const THEME_KEY = 'vtt_theme_v1';
 const NICK_KEY = 'vtt_nick_v1';
@@ -914,6 +915,7 @@ async function performRoll(expr, label = '', isSecret = false, extraOpts = {}) {
         total: result.total,
         breakdown,
         label: label || (result.d20Tag ? (expr.includes('kh') ? '유리(Adv)' : expr.includes('kl') ? '불리(Dis)' : 'd20 판정') : expr),
+        ...(extraOpts.statKey ? { statKey: String(extraOpts.statKey).toUpperCase().slice(0, 12) } : {}),
         dwOutcome: result.dwOutcome,
         d20Tag: result.d20Tag,
       },
@@ -1327,7 +1329,7 @@ function renderLeftPane() {
         const totalMod = mod + condInfo.bonus;
         const expr = `2d6${formatSigned(totalMod)}`;
         const note = condInfo.note ? ` [${condInfo.note}]` : '';
-        await performRoll(expr, `${char.name} · ${statKey} 판정${note}`, secretRollMode, { dwCheck: true });
+        await performRoll(expr, `${char.name} · ${statKey} 판정${note}`, secretRollMode, { dwCheck: true, statKey });
       },
       async onMoveRoll(char, move, statKey, mod) {
         const condInfo = getCharConditionMod(char, statKey);
@@ -1565,40 +1567,51 @@ function processIncomingMessageEffects(messages = []) {
 
     if (m.type === 'roll' || m.type === 'move') {
       showEphemeralRollInChat(m);
+      const actor = resolveRollActor(m);
+      const theme = resolveRollTheme(m, actor);
       if (impactOn) {
-        enqueueImpactRoll(m, resolveRollActor(m), {
-          onComplete({ tokenId, isCrit, isCombat, isMonster }) {
+        enqueueImpactRoll(m, actor, {
+          onComplete({ tokenId, isCrit, isCombat, isMonster, themeKey }) {
             if (!tokenId) return;
+            const tk = themeKey || theme.key;
             const kind = isCrit ? 'critical' : (isCombat ? 'combat' : 'success');
             vttCanvas?.triggerTokenEffect(tokenId, {
               kind,
               isMonster,
+              themeKey: tk,
               duration: isCrit ? 2400 : (isCombat ? 1900 : 1600),
             });
-            triggerBattleConvergence(tokenId, { isCrit, isCombat, isMonster });
-            playTokenAscendSound(isMonster);
+            triggerBattleConvergence(tokenId, { isCrit, isCombat, isMonster, themeKey: tk });
+            playTokenAscendSound(isMonster, tk, isCrit);
           },
         });
       } else {
-        playMessageRollSound(m);
-        if (!document.getElementById('battleOverlay')?.classList.contains('hidden')) {
-          const actor = resolveRollActor(m);
-          const isCrit = m.payload?.d20Tag === 'nat20' || Number(m.payload?.total) >= 12;
-          if (actor.tokenId) {
-            triggerBattleConvergence(actor.tokenId, { isCrit, isCombat: false, isMonster: actor.kind === 'monster' });
-            playTokenAscendSound(actor.kind === 'monster');
+        playMessageRollSound(m, actor);
+        const isCrit = m.payload?.d20Tag === 'nat20' || (m.payload?.dwOutcome?.tier === 'success' && Number(m.payload?.total) >= 12);
+        const isMonster = actor.kind === 'monster' || theme.key === 'MONSTER';
+        if (actor.tokenId) {
+          setTimeout(() => {
+            vttCanvas?.triggerTokenEffect(actor.tokenId, {
+              kind: isCrit ? 'critical' : 'success',
+              isMonster,
+              themeKey: theme.key,
+              duration: isCrit ? 1900 : 1300,
+            });
+          }, 220);
+          if (!document.getElementById('battleOverlay')?.classList.contains('hidden')) {
+            triggerBattleConvergence(actor.tokenId, { isCrit, isCombat: false, isMonster, themeKey: theme.key });
+            playTokenAscendSound(isMonster, theme.key, isCrit);
           }
         }
       }
     } else if (m.type === 'damage') {
       showEphemeralRollInChat(m);
-      playMessageRollSound(m);
-      if (!document.getElementById('battleOverlay')?.classList.contains('hidden')) {
-        const actor = resolveRollActor(m);
-        if (actor.tokenId) {
-          triggerBattleConvergence(actor.tokenId, { isCrit: false, isCombat: true, isMonster: actor.kind === 'monster' });
-          playTokenAscendSound(actor.kind === 'monster');
-        }
+      const actor = resolveRollActor(m);
+      const theme = resolveRollTheme(m, actor);
+      playMessageRollSound(m, actor);
+      if (!document.getElementById('battleOverlay')?.classList.contains('hidden') && actor.tokenId) {
+        triggerBattleConvergence(actor.tokenId, { isCrit: false, isCombat: true, isMonster: actor.kind === 'monster', themeKey: theme.key });
+        playTokenAscendSound(actor.kind === 'monster', theme.key, false);
       }
     }
   }
@@ -3492,7 +3505,7 @@ document.getElementById('battleQuickDmgBtn')?.addEventListener('click', () => {
 // ============================================================================
 // BATTLE CONVERGENCE VFX (INWARD ENERGY SUCTION ON ROLLS)
 // ============================================================================
-function triggerBattleConvergence(tokenId, { isCrit = false, isCombat = false, isMonster = false } = {}) {
+function triggerBattleConvergence(tokenId, { isCrit = false, isCombat = false, isMonster = false, themeKey = 'DEFAULT' } = {}) {
   const overlay = document.getElementById('battleOverlay');
   if (!overlay || overlay.classList.contains('hidden') || !tokenId) return;
   const safeId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
@@ -3502,6 +3515,7 @@ function triggerBattleConvergence(tokenId, { isCrit = false, isCombat = false, i
   const wrap = fighter?.querySelector('.battle-sprite-wrap');
   if (!fighter || !wrap) return;
 
+  const th = getRollTheme(themeKey, isMonster);
   const prevTimer = battleFxTimers.get(tokenId);
   if (prevTimer) clearTimeout(prevTimer);
   wrap.querySelectorAll('.battle-converge-fx').forEach((n) => n.remove());
@@ -3511,14 +3525,26 @@ function triggerBattleConvergence(tokenId, { isCrit = false, isCombat = false, i
   fighter.classList.add('converging');
   if (isCrit) fighter.classList.add('is-crit');
 
+  const accentMap = {
+    shockwave: '<span class="bc-accent bc-shock"></span>',
+    wind: '<span class="bc-accent bc-wind"></span>',
+    shield: '<span class="bc-accent bc-shield"></span>',
+    rune: '<span class="bc-accent bc-rune"></span>',
+    ripple: '<span class="bc-accent bc-ripple"></span>',
+    sparkle: '<span class="bc-accent bc-star">✦</span>',
+  };
+  const accentHtml = accentMap[th.effectStyle] || '';
+
   const fx = document.createElement('div');
-  fx.className = `battle-converge-fx${isCrit ? ' is-crit' : ''}${isMonster ? ' is-monster' : ''}`;
+  fx.className = `battle-converge-fx ${th.cssClass}${isCrit ? ' is-crit' : ''}${isMonster ? ' is-monster' : ''}`;
+  fx.style.setProperty('--bc-color', th.primary);
+  fx.style.setProperty('--bc-glow', isCrit ? th.core : th.secondary);
   const shards = Array.from({ length: 12 }, (_, i) => {
     const ang = i * 30;
     const delay = ((i % 4) * 0.045).toFixed(3);
     return `<span class="bc-shard" style="--ang:${ang}deg; --delay:${delay}s;"></span>`;
   }).join('');
-  fx.innerHTML = `<span class="bc-ring r1"></span><span class="bc-ring r2"></span>${shards}<span class="bc-core-flash"></span>`;
+  fx.innerHTML = `<span class="bc-ring r1"></span><span class="bc-ring r2"></span>${shards}${accentHtml}<span class="bc-core-flash"></span>`;
   wrap.appendChild(fx);
 
   const timer = setTimeout(() => {
@@ -3686,7 +3712,7 @@ async function executeRollPayload(payload, extraMod = 0) {
     const notes = [condInfo.note, extraNoteStr].filter(Boolean);
     const noteStr = notes.length ? ` [${notes.join(', ')}]` : '';
     const actorName = ch?.name || getMyNickname();
-    await performRoll(build2d6Expr(totalMod), `${actorName} · ${statKey} 판정${noteStr}`, secretRollMode, { dwCheck: true });
+    await performRoll(build2d6Expr(totalMod), `${actorName} · ${statKey} 판정${noteStr}`, secretRollMode, { dwCheck: true, statKey });
     return;
   }
 

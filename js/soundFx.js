@@ -1,5 +1,7 @@
-// Web Audio API synthesizer for TRPG VTT dice, sharp combat hits, Tekken-style critical slash,
-// and League-of-Legends-inspired mechanical token ascend/rank-up effects.
+// Web Audio API synthesizer for TRPG VTT dice, sharp combat hits, stat-specific checks
+// (STR/DEX/CON/INT/WIS/CHA/MONSTER), critical cut-in slashes, and token convergence sounds.
+
+import { resolveRollTheme } from './rollThemes.js?v=vtt10';
 
 const SOUND_KEY = 'vtt_sound_enabled_v1';
 
@@ -56,7 +58,7 @@ function playTone(freq, startOffset, duration, type = 'triangle', gainPeak = 0.1
     osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
   }
   gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.008);
+  gain.gain.exponentialRampToValueAtTime(Math.min(0.26, gainPeak), now + 0.008);
   gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
   osc.connect(gain);
   gain.connect(ctx.destination);
@@ -82,7 +84,7 @@ function playNoiseBurst(startOffset, duration, gainPeak = 0.10, filterFreq = 180
   filter.Q.value = q;
   const gain = ctx.createGain();
   const now = ctx.currentTime + startOffset;
-  gain.gain.setValueAtTime(gainPeak, now);
+  gain.gain.setValueAtTime(Math.min(0.26, gainPeak), now);
   gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
   src.connect(filter);
   filter.connect(gain);
@@ -115,7 +117,7 @@ function playBladeSweep(startOffset, duration, gainPeak = 0.20, fStart = 1800, f
   filter.frequency.exponentialRampToValueAtTime(fEnd, now + duration);
 
   const gain = ctx.createGain();
-  gain.gain.setValueAtTime(gainPeak, now);
+  gain.gain.setValueAtTime(Math.min(0.26, gainPeak), now);
   gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
   src.connect(filter);
@@ -131,21 +133,72 @@ function playSteelRing(startOffset, baseFreq = 3100, duration = 0.36, gainPeak =
   playTone(baseFreq * 2.18, startOffset + 0.008, duration * 0.65, 'triangle', gainPeak * 0.42, baseFreq * 2.12);
 }
 
+function normKey(themeKey) {
+  return String(themeKey || 'DEFAULT').toUpperCase();
+}
+
 /** Sharp sword slash (blade air swipe + metallic shing + bite) */
 export function playSwordSlash(isMonster = false, intensity = 1) {
   if (!enabled) return;
-  const g = Math.min(1.3, Math.max(0.6, intensity));
-  playBladeSweep(0, 0.20, 0.22 * g, isMonster ? 1100 : 1900, isMonster ? 6200 : 9400, 1600);
-  playNoiseBurst(0.01, 0.055, 0.20 * g, 5200, 'highpass', 0.9);
-  playSteelRing(0.015, isMonster ? 2250 : 3350, 0.30, 0.095 * g);
-  playTone(isMonster ? 140 : 190, 0, 0.14, 'sine', 0.20 * g, 42);
+  const g = Math.min(1.25, Math.max(0.6, intensity));
+  playBladeSweep(0, 0.20, 0.20 * g, isMonster ? 1100 : 1900, isMonster ? 6200 : 9400, 1600);
+  playNoiseBurst(0.01, 0.055, 0.18 * g, 5200, 'highpass', 0.9);
+  playSteelRing(0.015, isMonster ? 2250 : 3350, 0.30, 0.09 * g);
+  playTone(isMonster ? 140 : 190, 0, 0.14, 'sine', 0.18 * g, 42);
 }
 
-/** Dice rattle / whoosh start */
-export function playDiceRollStart(isCombat = false) {
+/** Stat-tailored dice rattle / whoosh start */
+export function playDiceRollStart(isCombat = false, themeKey = 'DEFAULT') {
   if (!enabled) return;
+  const tk = normKey(themeKey);
+
+  if (tk === 'STR') {
+    playBladeSweep(0, 0.22, 0.15, 1100, 5800, 1500);
+    playTone(120, 0, 0.16, 'sine', 0.18, 52);
+    for (let i = 0; i < 3; i += 1) {
+      playNoiseBurst(i * 0.065, 0.035, 0.08, 2200 + i * 350, 'bandpass', 1.8);
+    }
+    return;
+  }
+  if (tk === 'DEX') {
+    playBladeSweep(0, 0.18, 0.15, 2600, 9800, 4200);
+    for (let i = 0; i < 3; i += 1) {
+      playNoiseBurst(i * 0.04, 0.024, 0.075, 4800 + i * 650, 'highpass', 1.5);
+    }
+    return;
+  }
+  if (tk === 'CON') {
+    playTone(98, 0, 0.22, 'sine', 0.19, 50);
+    playTone(210, 0.04, 0.18, 'triangle', 0.12, 140);
+    playNoiseBurst(0, 0.14, 0.08, 620, 'lowpass', 1.2);
+    return;
+  }
+  if (tk === 'INT') {
+    playTone(740, 0, 0.24, 'sine', 0.09, 1480);
+    [1760, 2093, 2637].forEach((f, i) => {
+      playTone(f, i * 0.055, 0.11, 'sine', 0.06);
+    });
+    return;
+  }
+  if (tk === 'WIS') {
+    playTone(396, 0, 0.36, 'sine', 0.09, 396);
+    playTone(594, 0.04, 0.34, 'sine', 0.065, 594);
+    playBladeSweep(0, 0.30, 0.055, 700, 1800, 900);
+    return;
+  }
+  if (tk === 'CHA') {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+      playTone(f, i * 0.045, 0.16, 'triangle', 0.085);
+    });
+    return;
+  }
+  if (tk === 'MONSTER') {
+    playBladeSweep(0, 0.25, 0.14, 800, 3900, 1200);
+    playTone(85, 0, 0.26, 'sawtooth', 0.09, 42);
+    return;
+  }
+
   if (isCombat) {
-    // Quick unsheathe draw "스릉-"
     playBladeSweep(0, 0.24, 0.14, 1400, 7200, 3200);
     playSteelRing(0.03, 2850, 0.22, 0.05);
     for (let i = 0; i < 3; i += 1) {
@@ -159,50 +212,197 @@ export function playDiceRollStart(isCombat = false) {
   }
 }
 
-/** Crisp stop hit for die #1 / #2 (combat mode = razor blade clash!) */
-export function playDieStop(index = 0, isCombat = false) {
+/** Stat-tailored crisp stop hit for each die */
+export function playDieStop(index = 0, isCombat = false, themeKey = 'DEFAULT') {
   if (!enabled) return;
+  const tk = normKey(themeKey);
+
+  if (tk === 'STR') {
+    const ringBase = index === 0 ? 2550 : 3150;
+    playTone(index === 0 ? 155 : 145, 0, 0.14, 'sine', 0.22, 38);
+    playNoiseBurst(0, 0.06, 0.18, 1600, 'bandpass', 1.1);
+    playSteelRing(0.006, ringBase, 0.26, 0.085);
+    return;
+  }
+  if (tk === 'DEX') {
+    playBladeSweep(0, 0.09, 0.16, 3200, 10500, 3800);
+    const f = index === 0 ? 1318.5 : 1760;
+    playTone(f, 0.004, 0.11, 'sine', 0.10, f * 1.03);
+    playNoiseBurst(0, 0.028, 0.14, 6200, 'highpass', 1.2);
+    return;
+  }
+  if (tk === 'CON') {
+    const base = index === 0 ? 293.66 : 369.99;
+    playTone(135, 0, 0.16, 'sine', 0.20, 55);
+    playTone(base, 0.004, 0.22, 'triangle', 0.12, base * 0.99);
+    playTone(base * 2, 0.008, 0.18, 'sine', 0.06);
+    playNoiseBurst(0, 0.05, 0.09, 820, 'lowpass', 1.2);
+    return;
+  }
+  if (tk === 'INT') {
+    const f = index === 0 ? 1046.5 : 1318.5;
+    playTone(f, 0, 0.20, 'sine', 0.11);
+    playTone(f * 2, 0.01, 0.16, 'sine', 0.06);
+    playNoiseBurst(0, 0.025, 0.055, 5600, 'highpass', 1.8);
+    return;
+  }
+  if (tk === 'WIS') {
+    const f = index === 0 ? 528 : 660;
+    playTone(f, 0, 0.26, 'sine', 0.11);
+    playTone(f * 2, 0.012, 0.24, 'sine', 0.05);
+    return;
+  }
+  if (tk === 'CHA') {
+    const f = index === 0 ? 659.25 : 880;
+    playTone(f, 0, 0.18, 'triangle', 0.11);
+    playTone(f * 2, 0.01, 0.16, 'sine', 0.075);
+    return;
+  }
+  if (tk === 'MONSTER') {
+    const ringBase = index === 0 ? 2350 : 2950;
+    playTone(index === 0 ? 130 : 118, 0, 0.15, 'sine', 0.22, 36);
+    playBladeSweep(0, 0.12, 0.18, 1600, 6600, 1800);
+    playNoiseBurst(0, 0.045, 0.18, 4200, 'highpass', 1.0);
+    playSteelRing(0, ringBase, 0.25, 0.08);
+    return;
+  }
+
   if (isCombat) {
     const ringBase = index === 0 ? 2900 : 3650;
-    // Tight punch + steel clash
     playTone(index === 0 ? 170 : 195, 0, 0.11, 'sine', 0.22, 46);
     playBladeSweep(0, 0.11, 0.18, 2200, 8800, 3100);
     playNoiseBurst(0, 0.04, 0.22, 5800, 'highpass', 1.0);
     playSteelRing(0, ringBase, 0.24, 0.085);
     return;
   }
-  const base = index === 0 ? 392 : 493.88; // G4 -> B4
+  const base = index === 0 ? 392 : 493.88;
   playNoiseBurst(0, 0.05, 0.10, 2200);
   playTone(base, 0, 0.14, 'triangle', 0.15, base * 1.02);
   playTone(base * 2, 0.01, 0.11, 'sine', 0.08);
   playTone(110, 0, 0.10, 'sine', 0.13, 58);
 }
 
-/** Tekken / anime fighter critical cut-in slash & boom (extra-sharp steel edge) */
-export function playCriticalSlash(isMonster = false) {
+/** Stat-tailored critical cut-in slash / resonance fanfare */
+export function playCriticalSlash(isMonster = false, themeKey = 'DEFAULT') {
   if (!enabled) return;
-  // Ultra-sharp razor blade swipe + high-frequency metallic bite
-  playSwordSlash(isMonster, 1.3);
-  playBladeSweep(0.0, 0.16, 0.28, 3200, 12400, 2600);
-  playNoiseBurst(0.01, 0.045, 0.26, 7600, 'highpass', 1.1);
-  playBladeSweep(0.075, 0.22, 0.26, 2800, 11800, 2000);
-  playSteelRing(0.01, isMonster ? 2800 : 4400, 0.42, 0.11);
-  playSteelRing(0.08, isMonster ? 3200 : 5100, 0.56, 0.10);
-  // Tight punchy sub drop
-  playTone(isMonster ? 115 : 140, 0.015, 0.44, 'sine', 0.26, 34);
-  playTone(isMonster ? 96 : 128, 0.02, 0.36, 'sawtooth', 0.10, 46);
+  const tk = isMonster ? 'MONSTER' : normKey(themeKey);
+
+  if (tk === 'STR') {
+    playSwordSlash(false, 1.25);
+    playTone(130, 0, 0.48, 'sine', 0.25, 28);
+    playTone(98, 0.02, 0.34, 'sawtooth', 0.11, 44);
+    playBladeSweep(0.08, 0.22, 0.24, 1500, 8800, 1400);
+    playSteelRing(0.01, 4200, 0.45, 0.095);
+    playSteelRing(0.09, 5000, 0.56, 0.09);
+    return;
+  }
+  if (tk === 'DEX') {
+    [0, 0.055, 0.11].forEach((off, i) => {
+      playBladeSweep(off, 0.12, 0.20, 3200 + i * 700, 13200, 2800);
+    });
+    playNoiseBurst(0.02, 0.06, 0.20, 8200, 'highpass', 1.2);
+    [659.25, 987.77, 1318.5, 1975.5].forEach((f, i) => {
+      playTone(f, 0.04 + i * 0.045, 0.34, 'triangle', 0.095);
+    });
+    return;
+  }
+  if (tk === 'CON') {
+    playTone(110, 0, 0.62, 'sine', 0.24, 34);
+    playNoiseBurst(0, 0.12, 0.16, 950, 'lowpass', 1.0);
+    [261.63, 392.0, 523.25, 783.99].forEach((f, i) => {
+      playTone(f, 0.04 + i * 0.04, 0.58, i < 2 ? 'sawtooth' : 'triangle', i < 2 ? 0.065 : 0.10);
+    });
+    playSteelRing(0.06, 1980, 0.55, 0.07);
+    return;
+  }
+  if (tk === 'INT') {
+    playTone(523.25, 0, 0.38, 'sine', 0.11, 2093);
+    playBladeSweep(0.02, 0.28, 0.10, 2200, 10800, 4200);
+    [1046.5, 1318.5, 1567.98, 2093.0, 2637.02].forEach((f, i) => {
+      playTone(f, 0.05 + i * 0.05, 0.48, 'sine', 0.085);
+    });
+    return;
+  }
+  if (tk === 'WIS') {
+    playTone(132, 0, 0.72, 'sine', 0.18, 66);
+    [528, 660, 792, 1056, 1320].forEach((f, i) => {
+      playTone(f, 0.04 + i * 0.07, 0.75, 'sine', 0.085);
+    });
+    playBladeSweep(0.06, 0.45, 0.05, 1400, 4200, 2200);
+    return;
+  }
+  if (tk === 'CHA') {
+    [523.25, 659.25, 783.99, 987.77, 1174.66, 1567.98].forEach((f, i) => {
+      playTone(f, i * 0.045, 0.46, 'triangle', 0.085);
+    });
+    [1046.5, 1318.5, 1567.98].forEach((f) => {
+      playTone(f, 0.28, 0.52, 'sine', 0.07);
+    });
+    playNoiseBurst(0.24, 0.14, 0.065, 6800, 'highpass', 1.5);
+    return;
+  }
+  if (tk === 'MONSTER') {
+    playSwordSlash(true, 1.25);
+    playTone(105, 0, 0.52, 'sine', 0.25, 28);
+    playTone(88, 0.02, 0.40, 'sawtooth', 0.11, 40);
+    playBladeSweep(0.07, 0.24, 0.24, 1800, 9600, 1500);
+    playSteelRing(0.01, 2600, 0.45, 0.10);
+    playSteelRing(0.09, 3100, 0.56, 0.09);
+    return;
+  }
+
+  // Default golden critical slash
+  playSwordSlash(false, 1.25);
+  playBladeSweep(0.0, 0.16, 0.24, 3200, 12400, 2600);
+  playNoiseBurst(0.01, 0.045, 0.24, 7600, 'highpass', 1.1);
+  playBladeSweep(0.075, 0.22, 0.22, 2800, 11800, 2000);
+  playSteelRing(0.01, 4400, 0.42, 0.10);
+  playSteelRing(0.08, 5100, 0.56, 0.095);
+  playTone(140, 0.015, 0.44, 'sine', 0.24, 34);
+  playTone(128, 0.02, 0.36, 'sawtooth', 0.095, 46);
 }
 
 /** Final outcome sting: 'critical' | 'success' | 'partial' | 'miss' | 'neutral' */
-export function playOutcomeSound(tier = 'neutral', isCombat = false, isMonster = false) {
+export function playOutcomeSound(tier = 'neutral', isCombat = false, isMonster = false, themeKey = 'DEFAULT') {
   if (!enabled) return;
+  const tk = isMonster ? 'MONSTER' : normKey(themeKey);
+
   if (tier === 'critical') {
-    playCriticalSlash(isMonster);
+    playCriticalSlash(isMonster || tk === 'MONSTER', tk);
     return;
   }
   if (tier === 'success') {
-    if (isCombat) {
-      playSwordSlash(isMonster, 1.0);
+    if (tk === 'STR') {
+      playSwordSlash(false, 1.0);
+      playTone(196, 0.02, 0.22, 'sawtooth', 0.075);
+      playTone(293.66, 0.08, 0.30, 'sawtooth', 0.085);
+      playTone(392.0, 0.14, 0.38, 'triangle', 0.12);
+      return;
+    }
+    if (tk === 'DEX') {
+      playBladeSweep(0, 0.14, 0.14, 2800, 10800, 3600);
+      [587.33, 880, 1174.66, 1760].forEach((f, i) => playTone(f, i * 0.045, 0.22, 'triangle', 0.09));
+      return;
+    }
+    if (tk === 'CON') {
+      playTone(130.81, 0, 0.28, 'sine', 0.18, 65);
+      [261.63, 329.63, 392.0, 523.25].forEach((f, i) => playTone(f, 0.03 + i * 0.045, 0.34, 'triangle', 0.095));
+      return;
+    }
+    if (tk === 'INT') {
+      [587.33, 739.99, 880, 1174.66].forEach((f, i) => playTone(f, i * 0.055, 0.30, 'sine', 0.095));
+      return;
+    }
+    if (tk === 'WIS') {
+      [396, 528, 660, 792].forEach((f, i) => playTone(f, i * 0.07, 0.44, 'sine', 0.085));
+      return;
+    }
+    if (tk === 'CHA') {
+      [523.25, 659.25, 783.99, 987.77, 1046.5].forEach((f, i) => playTone(f, i * 0.05, 0.32, 'triangle', 0.09));
+      return;
+    }
+    if (isCombat || tk === 'MONSTER') {
+      playSwordSlash(tk === 'MONSTER', 1.0);
       playTone(523.25, 0.05, 0.16, 'sawtooth', 0.08);
       playTone(783.99, 0.11, 0.24, 'sawtooth', 0.09);
       playTone(1046.5, 0.17, 0.36, 'triangle', 0.14);
@@ -214,6 +414,28 @@ export function playOutcomeSound(tier = 'neutral', isCombat = false, isMonster =
     return;
   }
   if (tier === 'partial') {
+    if (tk === 'STR' || tk === 'CON') {
+      playTone(185, 0, 0.16, 'triangle', 0.13, 140);
+      playSteelRing(0.02, 1850, 0.20, 0.055);
+      playTone(349.23, 0.09, 0.20, 'triangle', 0.09, 329.63);
+      return;
+    }
+    if (tk === 'DEX' || tk === 'MONSTER') {
+      playBladeSweep(0, 0.15, 0.15, 1600, 5800, 1400);
+      playSteelRing(0.01, 2100, 0.20, 0.06);
+      playTone(440, 0.02, 0.15, 'sawtooth', 0.08, 370);
+      return;
+    }
+    if (tk === 'INT' || tk === 'WIS') {
+      playTone(528, 0, 0.18, 'sine', 0.095);
+      playTone(594, 0.11, 0.24, 'sine', 0.085);
+      return;
+    }
+    if (tk === 'CHA') {
+      playTone(493.88, 0, 0.14, 'triangle', 0.095);
+      playTone(587.33, 0.10, 0.20, 'sine', 0.09);
+      return;
+    }
     if (isCombat) {
       playBladeSweep(0, 0.15, 0.15, 1600, 5800, 1400);
       playSteelRing(0.01, 2100, 0.20, 0.06);
@@ -225,13 +447,28 @@ export function playOutcomeSound(tier = 'neutral', isCombat = false, isMonster =
     return;
   }
   if (tier === 'miss') {
-    playNoiseBurst(0, 0.12, 0.11, 700, 'lowpass', 1.2);
-    playTone(220, 0, 0.18, 'sawtooth', 0.11, 165);
-    playTone(146.83, 0.13, 0.38, 'sawtooth', 0.12, 82);
+    if (tk === 'DEX') {
+      playBladeSweep(0, 0.20, 0.12, 4200, 1400, 480);
+      playTone(310, 0.08, 0.24, 'triangle', 0.10, 155);
+      return;
+    }
+    if (tk === 'INT' || tk === 'WIS') {
+      playTone(440, 0, 0.24, 'sine', 0.095, 293.66);
+      playTone(329.63, 0.14, 0.36, 'sine', 0.08, 196);
+      return;
+    }
+    if (tk === 'CHA') {
+      playTone(392, 0, 0.16, 'triangle', 0.095, 349.23);
+      playTone(293.66, 0.12, 0.26, 'triangle', 0.09, 220);
+      return;
+    }
+    playNoiseBurst(0, 0.14, 0.12, 680, 'lowpass', 1.2);
+    playTone(tk === 'CON' ? 165 : 220, 0, 0.20, 'sawtooth', 0.11, 130);
+    playTone(tk === 'STR' ? 123.47 : 146.83, 0.13, 0.38, 'sawtooth', 0.12, 74);
     return;
   }
   if (isCombat) {
-    playSwordSlash(isMonster, 0.85);
+    playSwordSlash(tk === 'MONSTER', 0.85);
     return;
   }
   playTone(587.33, 0, 0.12, 'sine', 0.10);
@@ -246,32 +483,69 @@ export function playDamageHit() {
   playTone(155, 0, 0.20, 'sawtooth', 0.15, 42);
 }
 
-/** League-of-Legends-inspired rank-up / mechanical lock-in sound for map token aura */
-export function playTokenAscendSound(isMonster = false) {
+/** Stat-tailored convergence lock-in sound for map token & battle aura */
+export function playTokenAscendSound(isMonster = false, themeKey = 'DEFAULT', isCrit = false) {
   if (!enabled) return;
-  // Unfolding mechanical servo shimmer
-  playTone(isMonster ? 220 : 293.66, 0, 0.34, 'sawtooth', 0.06, isMonster ? 440 : 587.33);
-  playNoiseBurst(0.02, 0.24, 0.08, 3400, 'bandpass', 2.6);
-  // Crisp emblem lock-in chime at wing crest (~0.48s)
-  playTone(130, 0.46, 0.26, 'sine', 0.18, 48);
-  playNoiseBurst(0.46, 0.08, 0.13, 4800, 'highpass', 1.4);
-  const tones = isMonster ? [329.63, 440, 659.25] : [587.33, 880, 1174.66];
+  const tk = isMonster ? 'MONSTER' : normKey(themeKey);
+  const boost = isCrit ? 1.22 : 1.0;
+
+  if (tk === 'STR') {
+    playTone(145, 0, 0.26, 'sawtooth', 0.06 * boost, 290);
+    playTone(110, 0.42, 0.28, 'sine', 0.18 * boost, 40);
+    playSteelRing(0.42, 2750, 0.32, 0.085 * boost);
+    return;
+  }
+  if (tk === 'DEX') {
+    playBladeSweep(0, 0.26, 0.10 * boost, 2200, 9600, 3200);
+    [659.25, 987.77, 1318.5].forEach((f, i) => playTone(f, 0.36 + i * 0.035, 0.30, 'triangle', 0.085 * boost));
+    return;
+  }
+  if (tk === 'CON') {
+    playTone(196, 0, 0.32, 'sine', 0.08 * boost, 261.63);
+    playTone(110, 0.40, 0.32, 'sine', 0.18 * boost, 52);
+    [261.63, 392, 523.25].forEach((f, i) => playTone(f, 0.42 + i * 0.04, 0.44, 'triangle', 0.09 * boost));
+    return;
+  }
+  if (tk === 'INT') {
+    playTone(587.33, 0, 0.28, 'sine', 0.06 * boost, 1174.66);
+    [880, 1174.66, 1760].forEach((f, i) => playTone(f, 0.40 + i * 0.045, 0.42, 'sine', 0.085 * boost));
+    return;
+  }
+  if (tk === 'WIS') {
+    playTone(264, 0, 0.34, 'sine', 0.06 * boost, 396);
+    [528, 792, 1056].forEach((f, i) => playTone(f, 0.40 + i * 0.06, 0.56, 'sine', 0.085 * boost));
+    return;
+  }
+  if (tk === 'CHA') {
+    [523.25, 783.99, 1046.5, 1318.5].forEach((f, i) => playTone(f, 0.36 + i * 0.04, 0.38, 'triangle', 0.085 * boost));
+    playNoiseBurst(0.38, 0.10, 0.055 * boost, 6400, 'highpass', 1.6);
+    return;
+  }
+
+  // MONSTER / DEFAULT lock-in
+  playTone(tk === 'MONSTER' ? 220 : 293.66, 0, 0.34, 'sawtooth', 0.06 * boost, tk === 'MONSTER' ? 440 : 587.33);
+  playNoiseBurst(0.02, 0.24, 0.08 * boost, 3400, 'bandpass', 2.6);
+  playTone(130, 0.46, 0.26, 'sine', 0.17 * boost, 48);
+  playNoiseBurst(0.46, 0.08, 0.12 * boost, 4800, 'highpass', 1.4);
+  const tones = tk === 'MONSTER' ? [329.63, 440, 659.25] : [587.33, 880, 1174.66];
   tones.forEach((f, idx) => {
-    playTone(f, 0.46 + idx * 0.045, 0.48, 'triangle', 0.10);
+    playTone(f, 0.46 + idx * 0.045, 0.48, 'triangle', 0.095 * boost);
   });
 }
 
 /** Quick non-impact-mode sound for incoming roll/move/damage messages */
-export function playMessageRollSound(msg) {
+export function playMessageRollSound(msg, actorInfo = {}) {
   if (!enabled || !msg) return;
   if (msg.type === 'damage') {
     playDamageHit();
     return;
   }
+  const theme = resolveRollTheme(msg, actorInfo);
+  const isMonster = actorInfo?.kind === 'monster' || theme.key === 'MONSTER';
   const p = msg.payload || {};
   const text = `${p.moveName || ''} ${p.label || ''} ${msg.text || ''}`;
-  const isCombat = /접근전|사격|피해|공격|암습|방어|hack|volley|damage|attack|backstab|defend/i.test(text);
-  playDiceRollStart(isCombat);
+  const isCombat = theme.isSharpCombat || /접근전|사격|피해|공격|암습|방어|hack|volley|damage|attack|backstab|defend/i.test(text);
+  playDiceRollStart(isCombat, theme.key);
   const tier = p.d20Tag === 'nat20'
     ? 'critical'
     : p.d20Tag === 'nat1'
@@ -279,7 +553,7 @@ export function playMessageRollSound(msg) {
       : p.dwOutcome?.tier === 'success'
         ? (Number(p.total) >= 12 ? 'critical' : 'success')
         : (p.dwOutcome?.tier || 'neutral');
-  setTimeout(() => playOutcomeSound(tier, isCombat, false), 200);
+  setTimeout(() => playOutcomeSound(tier, isCombat, isMonster, theme.key), 200);
 }
 
 /** Subtle sonar ripple sound for map ping */

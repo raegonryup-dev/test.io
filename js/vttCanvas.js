@@ -1,4 +1,5 @@
 // Interactive HTML5 VTT Canvas (Pan, Zoom, Pinch-to-Zoom, Grid, Permission-Checked Token Drag)
+import { getRollTheme } from './rollThemes.js?v=vtt10';
 
 const KIND_COLORS = {
   pc: '#3b82f6',
@@ -120,12 +121,14 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
     const t = clamp((nowMs - fx.startAt) / fx.duration, 0, 1);
     const isCrit = fx.kind === 'critical';
     const isMon = Boolean(fx.isMonster);
+    const th = getRollTheme(fx.themeKey, isMon);
 
-    const primary = isMon ? '#f87171' : (isCrit ? '#f6cf6b' : '#7dd3fc');
-    const core = '#fffdf5';
+    const primary = th.primary;
+    const secondary = th.secondary;
+    const core = th.core;
 
-    // Phase 1 (0..0.52): Energy streaks from the cut-in converge inward into the token
-    // Phase 2 (0.42..1.0): Subtle soft ring glow that slowly fades back to normal
+    // Phase 1 (0..0.52): Energy streaks converge inward into the token
+    // Phase 2 (0.30..1.0): Stat-distinct geometric aura + soft ambient rim
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
 
@@ -133,7 +136,6 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
     for (const p of particles) {
       const pt = clamp((t - p.delay) / 0.44, 0, 1);
       if (pt <= 0 || pt >= 1) continue;
-      // Accelerate inward (easeInCubic) so energy visibly gets sucked into the token
       const easeIn = pt * pt * pt;
       const dist = r * (p.startDist * (1 - easeIn) + 0.55 * easeIn);
       const prevDist = r * (p.startDist * (1 - Math.max(0, easeIn - 0.14)) + 0.55 * Math.max(0, easeIn - 0.14));
@@ -145,7 +147,7 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       const px = Math.cos(prevAng) * prevDist;
       const py = Math.sin(prevAng) * prevDist;
 
-      const pAlpha = Math.sin(pt * Math.PI) * 0.85;
+      const pAlpha = Math.sin(pt * Math.PI) * (isCrit ? 0.95 : 0.85);
       ctx.globalAlpha = pAlpha;
       ctx.strokeStyle = primary;
       ctx.lineWidth = p.size * (1 - pt * 0.35);
@@ -161,21 +163,179 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       ctx.fill();
     }
 
-    // Subtle soft ambient rim behind token as energy settles (0.36..1.0)
-    if (t >= 0.34) {
-      const settleT = clamp((t - 0.34) / 0.66, 0, 1);
-      const glowEnv = settleT < 0.28
-        ? easeOutCubic(settleT / 0.28)
-        : Math.max(0, 1 - easeOutCubic((settleT - 0.28) / 0.72));
-      const rimR = r * (1.28 + 0.14 * glowEnv);
-      const grad = ctx.createRadialGradient(0, 0, r * 0.85, 0, 0, rimR);
-      grad.addColorStop(0, isMon ? 'rgba(248, 113, 113, 0.42)' : (isCrit ? 'rgba(246, 207, 107, 0.44)' : 'rgba(125, 211, 252, 0.36)'));
+    // Phase 2: stat-tailored visual motif around the token
+    if (t >= 0.30) {
+      const settleT = clamp((t - 0.30) / 0.70, 0, 1);
+      const env = settleT < 0.25
+        ? easeOutCubic(settleT / 0.25)
+        : Math.max(0, 1 - easeOutCubic((settleT - 0.25) / 0.75));
+      const rimR = r * (1.28 + 0.18 * env + (isCrit ? 0.16 : 0));
+      const grad = ctx.createRadialGradient(0, 0, r * 0.8, 0, 0, rimR);
+      grad.addColorStop(0, th.tintRgba);
       grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.globalAlpha = glowEnv * 0.85;
+      ctx.globalAlpha = env * (isCrit ? 0.95 : 0.82);
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(0, 0, rimR, 0, Math.PI * 2);
       ctx.fill();
+
+      const style = th.effectStyle;
+      if (style === 'shockwave') {
+        // STR: molten expanding shockwave ring + 6 sharp radiating spikes
+        const sr = r * (0.9 + easeOutCubic(settleT) * (isCrit ? 1.9 : 1.4));
+        ctx.globalAlpha = env * 0.9;
+        ctx.strokeStyle = primary;
+        ctx.lineWidth = (isCrit ? 4.2 : 3.0) * (1 - settleT * 0.55);
+        ctx.beginPath();
+        ctx.arc(0, 0, sr, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = secondary;
+        ctx.lineWidth = isCrit ? 3.2 : 2.2;
+        for (let i = 0; i < 6; i += 1) {
+          const ang = (Math.PI * 2 * i) / 6 + 0.2;
+          const r0 = sr * 0.86;
+          const r1 = sr * (isCrit ? 1.24 : 1.14);
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(ang) * r0, Math.sin(ang) * r0);
+          ctx.lineTo(Math.cos(ang) * r1, Math.sin(ang) * r1);
+          ctx.stroke();
+        }
+      } else if (style === 'wind') {
+        // DEX: 2 fast spinning emerald crescent wind arcs
+        const wr = r * (isCrit ? 1.56 : 1.42);
+        const rot = settleT * Math.PI * 3.5;
+        ctx.lineCap = 'round';
+        for (let i = 0; i < 2; i += 1) {
+          const baseAng = rot + i * Math.PI;
+          ctx.globalAlpha = env * 0.9;
+          ctx.strokeStyle = i === 0 ? primary : secondary;
+          ctx.lineWidth = isCrit ? 4.2 : 3.0;
+          ctx.beginPath();
+          ctx.arc(0, 0, wr, baseAng, baseAng + 1.25);
+          ctx.stroke();
+        }
+      } else if (style === 'shield') {
+        // CON: golden 6-sided hexagonal shield barrier tightening around token
+        const hr = r * (1.55 - 0.22 * easeOutCubic(Math.min(1, settleT * 2)));
+        const drawHex = (rad, lw, col) => {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = lw;
+          ctx.beginPath();
+          for (let i = 0; i < 6; i += 1) {
+            const ang = (Math.PI * i) / 3 - Math.PI / 2;
+            const hx = Math.cos(ang) * rad;
+            const hy = Math.sin(ang) * rad;
+            if (i === 0) ctx.moveTo(hx, hy);
+            else ctx.lineTo(hx, hy);
+          }
+          ctx.closePath();
+          ctx.stroke();
+        };
+        ctx.globalAlpha = env * 0.92;
+        drawHex(hr, isCrit ? 3.8 : 2.8, primary);
+        ctx.globalAlpha = env * 0.65;
+        drawHex(hr * 0.88, 1.8, core);
+      } else if (style === 'rune') {
+        // INT: rotating arcane magic circle + 6-point inscribed star
+        const rr = r * (isCrit ? 1.62 : 1.5);
+        const rot = settleT * Math.PI * 1.4;
+        ctx.globalAlpha = env * 0.88;
+        ctx.strokeStyle = primary;
+        ctx.lineWidth = isCrit ? 2.6 : 2.0;
+        ctx.beginPath();
+        ctx.arc(0, 0, rr, 0, Math.PI * 2);
+        ctx.stroke();
+        const drawTri = (offsetAng, col) => {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = isCrit ? 2.2 : 1.7;
+          ctx.beginPath();
+          for (let i = 0; i < 3; i += 1) {
+            const ang = offsetAng + (Math.PI * 2 * i) / 3;
+            const px = Math.cos(ang) * rr * 0.92;
+            const py = Math.sin(ang) * rr * 0.92;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.stroke();
+        };
+        drawTri(rot, secondary);
+        drawTri(-rot + Math.PI / 3, core);
+      } else if (style === 'ripple') {
+        // WIS: 3 staggered concentric astral insight ripples + 4-point star flare
+        for (let i = 0; i < 3; i += 1) {
+          const lt = clamp((settleT - i * 0.14) / 0.72, 0, 1);
+          if (lt <= 0 || lt >= 1) continue;
+          const ir = r * (0.85 + easeOutCubic(lt) * (isCrit ? 2.1 : 1.6));
+          ctx.globalAlpha = Math.sin(lt * Math.PI) * 0.85;
+          ctx.strokeStyle = i % 2 === 0 ? primary : secondary;
+          ctx.lineWidth = Math.max(1.2, (isCrit ? 3.2 : 2.2) * (1 - lt * 0.6));
+          ctx.beginPath();
+          ctx.arc(0, 0, ir, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.save();
+        ctx.rotate(settleT * Math.PI * 0.8);
+        const sr = r * (isCrit ? 0.95 : 0.75) * env;
+        ctx.globalAlpha = env * 0.72;
+        ctx.fillStyle = core;
+        ctx.beginPath();
+        for (let i = 0; i < 8; i += 1) {
+          const ang = (Math.PI * i) / 4;
+          const rad = i % 2 === 0 ? sr * 1.45 : sr * 0.28;
+          const sx = Math.cos(ang) * rad;
+          const sy = Math.sin(ang) * rad;
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      } else if (style === 'sparkle') {
+        // CHA: 6 orbiting 4-point twinkling star sparkles in rose-gold & champagne
+        const orbitR = r * (isCrit ? 1.66 : 1.52);
+        for (let i = 0; i < 6; i += 1) {
+          const ang = (Math.PI * 2 * i) / 6 + settleT * Math.PI * 1.6;
+          const cx = Math.cos(ang) * orbitR;
+          const cy = Math.sin(ang) * orbitR;
+          const twinkle = 0.55 + 0.45 * Math.sin(settleT * Math.PI * 5 + i * 1.7);
+          const ss = (isCrit ? 10 : 7.5) * env * twinkle;
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.globalAlpha = env * 0.95;
+          ctx.fillStyle = i % 2 === 0 ? primary : secondary;
+          ctx.beginPath();
+          for (let j = 0; j < 8; j += 1) {
+            const sa = (Math.PI * j) / 4;
+            const rad = j % 2 === 0 ? ss : ss * 0.3;
+            const sx = Math.cos(sa) * rad;
+            const sy = Math.sin(sa) * rad;
+            if (j === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      } else if (style === 'menace') {
+        // MONSTER: jagged spiky crimson ring expanding & pulsing menacingly
+        const mr = r * (1.0 + easeOutCubic(settleT) * (isCrit ? 1.5 : 1.15));
+        ctx.globalAlpha = env * 0.92;
+        ctx.strokeStyle = primary;
+        ctx.lineWidth = isCrit ? 3.6 : 2.6;
+        ctx.beginPath();
+        const spikes = 16;
+        for (let i = 0; i < spikes * 2; i += 1) {
+          const ang = (Math.PI * i) / spikes + settleT * 0.4;
+          const rr = i % 2 === 0 ? mr * 1.24 : mr * 0.88;
+          const px = Math.cos(ang) * rr;
+          const py = Math.sin(ang) * rr;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.stroke();
+      }
     }
 
     ctx.restore();
@@ -185,6 +345,7 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
     const t = clamp((nowMs - fx.startAt) / fx.duration, 0, 1);
     const isCrit = fx.kind === 'critical';
     const isMon = Boolean(fx.isMonster);
+    const th = getRollTheme(fx.themeKey, isMon);
 
     // Subtle, passive color shift on the token face that gently fades in and slowly returns to original
     if (t < 0.32) return;
@@ -194,26 +355,28 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
       : Math.max(0, 1 - easeOutCubic((shiftT - 0.26) / 0.74));
     if (env <= 0.01) return;
 
-    const tint = isMon
-      ? 'rgba(239, 68, 68, 0.34)'
-      : (isCrit ? 'rgba(246, 207, 107, 0.32)' : 'rgba(96, 165, 250, 0.26)');
-    const rim = isMon ? '#fca5a5' : (isCrit ? '#fde68a' : '#bae6fd');
-
     ctx.save();
-    // Soft translucent color tint over token circle
     ctx.globalAlpha = env;
-    ctx.fillStyle = tint;
+    ctx.fillStyle = th.tintRgba;
     ctx.beginPath();
     ctx.arc(0, 0, r - 2, 0, Math.PI * 2);
     ctx.fill();
 
-    // Thin, restrained luminous ring
-    ctx.strokeStyle = rim;
-    ctx.lineWidth = 2.2;
-    ctx.globalAlpha = env * 0.82;
+    ctx.strokeStyle = th.rim;
+    ctx.lineWidth = isCrit ? 3.0 : 2.2;
+    ctx.globalAlpha = env * 0.86;
     ctx.beginPath();
     ctx.arc(0, 0, r + 1.5, 0, Math.PI * 2);
     ctx.stroke();
+
+    if (isCrit) {
+      ctx.strokeStyle = th.core;
+      ctx.lineWidth = 1.6;
+      ctx.globalAlpha = env * 0.68;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -1180,6 +1343,7 @@ export function createVttCanvas(canvasEl, callbacks = {}) {
         duration: Number(opts.duration) || (isCrit ? 2200 : 1700),
         kind: opts.kind || 'critical',
         isMonster: Boolean(opts.isMonster),
+        themeKey: opts.themeKey || (opts.isMonster ? 'MONSTER' : 'DEFAULT'),
         particles: createBurstParticles(isCrit ? 26 : 16, isCrit),
       });
       scheduleRender();

@@ -1,10 +1,11 @@
 // Frameless Cinematic Impact Mode Overlay (no modal box, no background blur)
-// - Combat vs Non-Combat visual/audio profiles
+// - Stat-specific visual/audio/timing profiles (STR/DEX/CON/INT/WIS/CHA/MONSTER/DEFAULT)
 // - Dice roll directly over live tabletop from the right to center
-// - Sharp Tekken/manga-style Critical Cut-in: slices IN -> brief hold -> slices OUT horizontally
-// - Invokes onComplete({ tokenId, isCrit, isCombat, isMonster }) to trigger post-cut-in token rank-up aura
+// - Sharp manga-style Critical Cut-in tailored to each stat
+// - Invokes onComplete({ tokenId, isCrit, isCombat, isMonster, outcomeTier, themeKey })
 
-import { playDiceRollStart, playDieStop, playOutcomeSound } from './soundFx.js';
+import { playDiceRollStart, playDieStop, playOutcomeSound } from './soundFx.js?v=vtt10';
+import { resolveRollTheme } from './rollThemes.js?v=vtt10';
 
 function esc(str) {
   return String(str ?? '').replace(/[&<>"']/g, (c) => ({
@@ -59,6 +60,63 @@ export function isCriticalRoll(msg, parsedDice) {
   return false;
 }
 
+function buildThemeFxHtml(style) {
+  if (style === 'shockwave') {
+    return '<div class="fx-shock-ring r1"></div><div class="fx-shock-ring r2"></div>';
+  }
+  if (style === 'wind') {
+    return '<div class="fx-wind-streak w1"></div><div class="fx-wind-streak w2"></div><div class="fx-wind-streak w3"></div>';
+  }
+  if (style === 'shield') {
+    return '<div class="fx-shield-hex"></div>';
+  }
+  if (style === 'rune') {
+    return `
+      <svg class="fx-arcane-svg" viewBox="0 0 200 200" aria-hidden="true">
+        <circle cx="100" cy="100" r="88" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="10 6" />
+        <circle cx="100" cy="100" r="68" fill="none" stroke="currentColor" stroke-width="1.6" />
+        <polygon points="100,18 171,141 29,141" fill="none" stroke="currentColor" stroke-width="2" />
+        <polygon points="100,182 29,59 171,59" fill="none" stroke="currentColor" stroke-width="2" />
+      </svg>
+    `;
+  }
+  if (style === 'ripple') {
+    return '<div class="fx-insight-ring i1"></div><div class="fx-insight-ring i2"></div><div class="fx-insight-ring i3"></div><div class="fx-astral-star"></div>';
+  }
+  if (style === 'sparkle') {
+    const stars = [
+      ['-190px', '-80px', '0s'],
+      ['175px', '-95px', '0.08s'],
+      ['-230px', '40px', '0.16s'],
+      ['220px', '35px', '0.12s'],
+      ['-90px', '-140px', '0.20s'],
+      ['105px', '115px', '0.05s'],
+    ].map(([sx, sy, sd]) => `<span class="fx-cha-star" style="--sx:${sx}; --sy:${sy}; --sd:${sd};">✦</span>`).join('');
+    return `<div class="fx-spotlight"></div>${stars}`;
+  }
+  return '';
+}
+
+function buildCritEmblemHtml(style) {
+  if (style === 'rune') {
+    return `
+      <div class="crit-theme-emblem is-rune">
+        <svg viewBox="0 0 200 200" aria-hidden="true">
+          <circle cx="100" cy="100" r="90" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="14 8" />
+          <polygon points="100,12 176,144 24,144" fill="none" stroke="currentColor" stroke-width="2.5" />
+          <polygon points="100,188 24,56 176,56" fill="none" stroke="currentColor" stroke-width="2.5" />
+        </svg>
+      </div>
+    `;
+  }
+  if (style === 'shield') return '<div class="crit-theme-emblem is-shield"></div>';
+  if (style === 'ripple') return '<div class="crit-theme-emblem is-ripple"></div>';
+  if (style === 'sparkle') return '<div class="crit-theme-emblem is-sparkle">✦</div>';
+  if (style === 'wind') return '<div class="crit-theme-emblem is-wind"></div>';
+  if (style === 'shockwave') return '<div class="crit-theme-emblem is-shockwave"></div>';
+  return '';
+}
+
 const queue = [];
 let activeRun = null;
 
@@ -86,9 +144,10 @@ function playNext() {
     ? parsed.dice.slice(0, 4)
     : [{ value: p.total ?? '?', kept: true }];
 
+  const theme = resolveRollTheme(msg, actorInfo);
   const isCrit = isCriticalRoll(msg, parsed);
-  const isCombat = isCombatRoll(msg, actorInfo);
-  const isMonster = actorInfo.kind === 'monster';
+  const isCombat = isCombatRoll(msg, actorInfo) || theme.isSharpCombat;
+  const isMonster = actorInfo.kind === 'monster' || theme.key === 'MONSTER';
   const outcomeTier = isCrit
     ? 'critical'
     : p.d20Tag === 'nat1'
@@ -109,10 +168,15 @@ function playNext() {
   const tokenId = actorInfo.tokenId || null;
   const initials = String(actorName).trim().slice(0, 2).toUpperCase() || '?';
 
+  const badgeText = theme.key !== 'DEFAULT'
+    ? theme.badge
+    : (isMonster ? 'MONSTER' : (isCombat ? 'COMBAT' : (msg.senderRole === 'gm' ? 'GM' : 'CHECK')));
+
   const overlay = document.createElement('div');
   overlay.className = [
     'impact-overlay',
     `tier-${outcomeTier}`,
+    theme.cssClass,
     isCombat ? 'is-combat' : 'is-noncombat',
     isMonster ? 'is-monster' : '',
   ].filter(Boolean).join(' ');
@@ -133,10 +197,11 @@ function playNext() {
     <div class="impact-hit-flash"></div>
     <div class="impact-slash-line s1"></div>
     <div class="impact-slash-line s2"></div>
+    <div class="impact-theme-fx">${buildThemeFxHtml(theme.effectStyle)}</div>
 
     <div class="impact-floating-stage">
       <div class="impact-header">
-        <span class="impact-actor-badge">${isMonster ? 'MONSTER' : (isCombat ? 'COMBAT' : (msg.senderRole === 'gm' ? 'GM' : 'CHECK'))}</span>
+        <span class="impact-actor-badge">${esc(badgeText)}</span>
         <span class="impact-actor-name">${esc(actorName)}</span>
         <span class="impact-move-title">${esc(title)}</span>
       </div>
@@ -155,6 +220,7 @@ function playNext() {
     ${isCrit ? `
       <div class="crit-cutin" id="critCutinLayer">
         <div class="crit-speedlines"></div>
+        ${buildCritEmblemHtml(theme.effectStyle)}
         <div class="crit-flash"></div>
         <div class="crit-slash-band">
           <div class="crit-diagonal-edge top"></div>
@@ -165,8 +231,8 @@ function playNext() {
               : `<div class="crit-portrait-fallback">${esc(initials)}</div>`}
           </div>
           <div class="crit-text-wrap">
-            <div class="crit-kicker">${isMonster ? 'MONSTER CRITICAL' : (isCombat ? 'CRITICAL STRIKE' : 'CRITICAL SUCCESS')}</div>
-            <div class="crit-headline">${esc(isCombat ? '대성공!!' : '완벽한 성공!')}</div>
+            <div class="crit-kicker">${esc(theme.critKicker)}</div>
+            <div class="crit-headline">${esc(theme.critHeadline)}</div>
             <div class="crit-sub">${esc(actorName)} · ${esc(title)} · ${esc(p.total ?? '')}</div>
           </div>
         </div>
@@ -183,7 +249,7 @@ function playNext() {
   const fireTokenCallback = () => {
     if (tokenFired) return;
     tokenFired = true;
-    callbacks.onComplete?.({ tokenId, isCrit, isCombat, isMonster, outcomeTier });
+    callbacks.onComplete?.({ tokenId, isCrit, isCombat, isMonster, outcomeTier, themeKey: theme.key });
   };
 
   const finish = () => {
@@ -196,13 +262,14 @@ function playNext() {
 
   overlay.addEventListener('click', finish);
 
-  // Start rolling sound
-  playDiceRollStart(isCombat);
+  // Start rolling sound tailored to stat
+  playDiceRollStart(isCombat, theme.key);
   requestAnimationFrame(() => overlay.classList.add('entered'));
 
-  // Sequentially stop each die with sharp impact
-  const firstStopMs = isCombat ? 420 : 480;
-  const stepMs = isCombat ? 340 : 410;
+  // Sequentially stop each die with stat-specific cadence & audio
+  const firstStopMs = theme.timing.firstStopMs;
+  const stepMs = theme.timing.stepMs;
+  const shouldShake = isCombat || theme.key === 'STR' || theme.key === 'CON' || isMonster;
   diceList.forEach((d, idx) => {
     timers.push(setTimeout(() => {
       const slot = overlay.querySelector(`[data-die-idx="${idx}"]`);
@@ -210,12 +277,12 @@ function playNext() {
       const valEl = slot.querySelector('.impact-die-val');
       if (valEl) valEl.textContent = String(d.value);
       slot.classList.add('landed');
-      if (isCombat) {
+      if (shouldShake) {
         overlay.classList.remove('micro-shake');
         void overlay.offsetWidth;
         overlay.classList.add('micro-shake');
       }
-      playDieStop(idx, isCombat);
+      playDieStop(idx, isCombat, theme.key);
     }, firstStopMs + idx * stepMs));
   });
 
@@ -223,7 +290,7 @@ function playNext() {
   const revealMs = firstStopMs + diceList.length * stepMs + 200;
   timers.push(setTimeout(() => {
     overlay.classList.add('revealed');
-    playOutcomeSound(outcomeTier, isCombat, isMonster);
+    playOutcomeSound(outcomeTier, isCombat, isMonster, theme.key);
   }, revealMs));
 
   if (isCrit) {
@@ -235,7 +302,6 @@ function playNext() {
 
     timers.push(setTimeout(() => {
       overlay.classList.add('crit-out');
-      // Fire token wing aura right as the cut-in sweeps away!
       fireTokenCallback();
     }, cutInStart + 1080));
 
