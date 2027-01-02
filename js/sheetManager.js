@@ -1,6 +1,6 @@
 // Interactive Dungeon World Character Sheet manager
 import { dwStatModifier, formatSigned, parsePiercingFromTags, STAT_KEYS, STAT_LABELS } from './rulesLoader.js';
-import { compressImageFile } from './vttCanvas.js?v=vtt14';
+import { compressImageFile } from './vttCanvas.js?v=vtt20';
 
 function esc(str) {
   return String(str ?? '').replace(/[&<>"']/g, (c) => ({

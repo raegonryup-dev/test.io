@@ -4051,6 +4051,42 @@ textarea { resize: vertical; line-height: 1.4; }
   text-shadow: 0 0 18px rgba(254, 249, 195, 0.95);
 }
 
+/* Unified 6-Stat Split-Screen Cutscene Flash & Theme Polish */
+.cinema-stat-flash {
+  --stat-flash-alpha: 0.42;
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(255, 255, 255, 0.88),
+    color-mix(in srgb, var(--stat-accent, #fde047) 58%, transparent) 38%,
+    color-mix(in srgb, var(--stat-primary, #f97316) 24%, transparent) 70%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  transition: opacity 0.42s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.cinema-stat-flash.active {
+  opacity: var(--stat-flash-alpha, 0.42);
+  transition: none;
+}
+
+.impact-overlay.is-cinema-stat .cinema-die-counter {
+  border-color: var(--stat-accent, var(--t-primary, #f6cf6b));
+  box-shadow: 0 0 18px color-mix(in srgb, var(--stat-primary, #f6cf6b) 45%, transparent);
+}
+
+.btn-cutscene-important {
+  border-color: rgba(251, 191, 36, 0.65) !important;
+  color: #fde68a !important;
+  background: rgba(120, 53, 15, 0.35) !important;
+}
+.btn-cutscene-off {
+  opacity: 0.68;
+}
+
 
 
 

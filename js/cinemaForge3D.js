@@ -11,7 +11,8 @@ import {
   playForgeHammerWindup,
   playForgeHammerStrike,
   playOutcomeSound,
-} from './soundFx.js?v=vtt14';
+} from './soundFx.js?v=vtt20';
+import { playStatCutscene2D } from './cinemaStatCutscenes.js?v=vtt20';
 
 // ============================================================================
 // PURE HELPERS & TIMELINE BUILDER (NODE-SAFE)
@@ -576,6 +577,9 @@ function drawForgeHammer(ctx, cx, cy, headW, headH, angleRad, strikeHeat, motion
 // ============================================================================
 export function playForgeStrCutscene(ctxOrOpts = {}, maybeOpts = null) {
   const opts = maybeOpts || ctxOrOpts || {};
+  if (!opts.legacy) {
+    return playStatCutscene2D({ ...opts, statKey: 'STR' });
+  }
   const {
     msg,
     actorInfo = {},

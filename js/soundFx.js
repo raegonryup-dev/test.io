@@ -1,7 +1,7 @@
 // Web Audio API synthesizer for TRPG VTT dice, sharp combat hits, stat-specific checks
 // (STR/DEX/CON/INT/WIS/CHA/MONSTER), critical cut-in slashes, and token convergence sounds.
 
-import { resolveRollTheme } from './rollThemes.js?v=vtt14';
+import { resolveRollTheme } from './rollThemes.js?v=vtt20';
 
 const SOUND_KEY = 'vtt_sound_enabled_v1';
 
@@ -793,6 +793,190 @@ export function playWisClockLockStall(lockedVal = 1, maxVal = 6) {
   playTone(lockF, 0.18, 0.82, 'sine', 0.10 + (lockedVal >= maxVal ? 0.04 : 0), lockF);
   playTone(lockF * 1.5, 0.24, 0.72, 'triangle', 0.055, lockF * 1.5);
 }
+
+/** DEX Pierce step: razor arrow zip + ascending crystalline glass-rune shatter */
+export function playDexPierceStep(stepVal = 2, maxVal = 6) {
+  if (!enabled) return;
+  const ladder = [659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+  const idx = Math.max(0, Math.min(ladder.length - 1, Math.round(stepVal) - 1));
+  const t = Math.max(0, Math.min(1, (stepVal - 1) / Math.max(1, maxVal - 1)));
+  const f = ladder[idx];
+
+  // Razor high-speed wind slice
+  playBladeSweep(0.0, 0.24, 0.14 + t * 0.07, 1600 + t * 1400, 7400 + t * 2000, 2200);
+  // Crisp glass/rune plate shatter burst
+  playNoiseBurst(0.01, 0.036, 0.15 + t * 0.07, 4200 + t * 2400, 'highpass', 1.6);
+  playNoiseBurst(0.02, 0.085, 0.11 + t * 0.05, 6800, 'bandpass', 2.4);
+  playTone(f, 0.0, 0.26 + t * 0.16, 'triangle', 0.12 + t * 0.06, f * 1.18);
+  playTone(f * 1.5, 0.02, 0.28 + t * 0.18, 'sine', 0.075 + t * 0.05, f * 1.5);
+  playTone(95 + t * 35, 0.0, 0.09, 'sine', 0.13 + t * 0.08, 42);
+
+  if (stepVal >= maxVal) {
+    // Max 6 supersonic emerald prism burst
+    playTone(1318.51, 0.04, 0.92, 'sine', 0.12, 1318.51);
+    playTone(1567.98, 0.08, 0.88, 'triangle', 0.09, 1567.98);
+    playTone(1975.53, 0.12, 0.92, 'sine', 0.10, 1975.53);
+  }
+}
+
+/** DEX Stop tension: arrow strikes glass plate without piercing — sharp crack + rapid twang vibration */
+export function playDexArrowDeflect(lockedVal = 1) {
+  if (!enabled) return;
+  playNoiseBurst(0.0, 0.028, 0.19, 3200, 'bandpass', 2.6);
+  playTone(460, 0.0, 0.12, 'sawtooth', 0.11, 210);
+  playTone(148, 0.0, 0.20, 'sine', 0.19, 58);
+  // Rapid shaft twang vibration ("드르르!")
+  playTone(340, 0.04, 0.34, 'triangle', 0.09, 280);
+  playNoiseBurst(0.055, 0.014, 0.08, 5200, 'highpass', 2.2);
+  playNoiseBurst(0.11, 0.012, 0.06, 4800, 'highpass', 2.2);
+  playNoiseBurst(0.165, 0.010, 0.045, 4400, 'highpass', 2.2);
+  const f = 330 + Math.min(6, lockedVal) * 44;
+  playTone(f, 0.12, 0.45, 'sine', 0.075, f * 0.98);
+}
+
+/** CON Heartbeat & Chain Break: heavy lub-dub thump + iron chain snap + golden core chime */
+export function playConChainBreak(stepVal = 2, maxVal = 6) {
+  if (!enabled) return;
+  const ladder = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25];
+  const idx = Math.max(0, Math.min(ladder.length - 1, Math.round(stepVal) - 1));
+  const t = Math.max(0, Math.min(1, (stepVal - 1) / Math.max(1, maxVal - 1)));
+  const f = ladder[idx];
+
+  // Heavy double heartbeat thud ("쿵-쿵!")
+  playTone(58 + t * 8, 0.0, 0.18, 'sine', 0.18 + t * 0.07, 30);
+  playTone(54 + t * 6, 0.11, 0.26, 'sine', 0.19 + t * 0.06, 26);
+  // Metallic chain link snap & whip
+  playNoiseBurst(0.10, 0.042, 0.16 + t * 0.06, 2400 + t * 1400, 'bandpass', 2.2);
+  playNoiseBurst(0.11, 0.022, 0.14 + t * 0.06, 5400, 'highpass', 1.6);
+  playTone(920 + t * 480, 0.10, 0.28, 'triangle', 0.09 + t * 0.04, 580 + t * 320);
+  // Rising warm amber brass-core chord
+  playTone(f, 0.12, 0.56 + t * 0.22, 'triangle', 0.11 + t * 0.06, f);
+  playTone(f * 1.5, 0.14, 0.50 + t * 0.22, 'sine', 0.07 + t * 0.05, f * 1.5);
+
+  if (stepVal >= maxVal) {
+    // Max 6 all chains shattered — golden supernova chord!
+    playTone(261.63, 0.14, 1.05, 'triangle', 0.11, 261.63);
+    playTone(392.0, 0.16, 1.05, 'sine', 0.11, 392.0);
+    playTone(523.25, 0.18, 1.10, 'triangle', 0.12, 523.25);
+    playTone(783.99, 0.22, 1.05, 'sine', 0.10, 783.99);
+  }
+}
+
+/** CON Stop tension: chain strains taut, sparks, and holds without snapping */
+export function playConChainStrain(lockedVal = 1) {
+  if (!enabled) return;
+  playTone(56, 0.0, 0.20, 'sine', 0.20, 34);
+  // High metallic tension creak + friction sparks
+  playTone(180, 0.04, 0.34, 'sawtooth', 0.075, 290);
+  playNoiseBurst(0.06, 0.16, 0.10, 3200, 'bandpass', 2.8);
+  // Heavy dull recoil settle (chain holds!)
+  playTone(78, 0.24, 0.32, 'sine', 0.18, 36);
+  playNoiseBurst(0.24, 0.045, 0.13, 1400, 'bandpass', 2.0);
+  const f = 196 + Math.min(6, lockedVal) * 24;
+  playTone(f, 0.26, 0.55, 'triangle', 0.07, f * 0.96);
+}
+
+/** INT Cipher Ring Lock: crisp clockwork "찰칵!" + cumulative ascending cyan harmonic stack */
+export function playIntRingLock(stepVal = 2, maxVal = 6) {
+  if (!enabled) return;
+  const chord = [523.25, 659.25, 783.99, 987.77, 1174.66, 1567.98];
+  const step = Math.max(1, Math.min(chord.length, Math.round(stepVal)));
+  const t = Math.max(0, Math.min(1, (stepVal - 1) / Math.max(1, maxVal - 1)));
+
+  // Crisp precision gear detent click ("찰칵!")
+  playNoiseBurst(0.0, 0.015, 0.16, 5800, 'highpass', 2.4);
+  playTone(2100 + t * 900, 0.0, 0.04, 'triangle', 0.11, 1400);
+  playTone(125, 0.0, 0.10, 'sine', 0.11 + t * 0.07, 68);
+
+  // Stack harmonic voices progressively up to current ring!
+  const startIdx = Math.max(0, step - 3);
+  for (let i = startIdx; i < step; i += 1) {
+    const delay = (i - startIdx) * 0.032;
+    const isTop = i === step - 1;
+    playTone(chord[i], delay + 0.01, 0.52 + t * 0.28, isTop ? 'sine' : 'triangle', isTop ? (0.12 + t * 0.06) : 0.055, chord[i]);
+  }
+  playBladeSweep(0.01, 0.28, 0.045 + t * 0.04, 1400, 4800 + t * 2400, 2200);
+
+  if (stepVal >= maxVal) {
+    // Full 6-ring holographic astrolabe resonance
+    playTone(523.25, 0.05, 1.05, 'sine', 0.09, 523.25);
+    playTone(783.99, 0.09, 1.05, 'sine', 0.09, 783.99);
+    playTone(1046.5, 0.13, 1.10, 'triangle', 0.09, 1046.5);
+    playTone(1567.98, 0.17, 1.15, 'sine', 0.11, 1567.98);
+  }
+}
+
+/** INT Stop tension: gear tooth jams ("덜컥!") and slightly reverses */
+export function playIntRingJam(lockedVal = 1) {
+  if (!enabled) return;
+  playNoiseBurst(0.0, 0.025, 0.17, 2900, 'bandpass', 2.8);
+  playTone(620, 0.0, 0.07, 'sawtooth', 0.10, 310);
+  playTone(110, 0.0, 0.16, 'sine', 0.16, 56);
+  // Reverse ratchet slip clicks
+  playNoiseBurst(0.085, 0.018, 0.12, 4200, 'highpass', 2.2);
+  playTone(480, 0.085, 0.06, 'triangle', 0.09, 340);
+  playNoiseBurst(0.17, 0.015, 0.08, 3600, 'highpass', 2.0);
+  const f = 392 + Math.min(6, lockedVal) * 36;
+  playTone(f, 0.18, 0.50, 'sine', 0.075, f * 0.99);
+}
+
+/** CHA Stage Spotlight ON: heavy stage-breaker "텅!" + warm royal golden chord */
+export function playChaSpotlightOn(stepVal = 2, maxVal = 6) {
+  if (!enabled) return;
+  const chord = [440.0, 554.37, 659.25, 880.0, 1108.73, 1318.51];
+  const step = Math.max(1, Math.min(chord.length, Math.round(stepVal)));
+  const t = Math.max(0, Math.min(1, (stepVal - 1) / Math.max(1, maxVal - 1)));
+
+  // Heavy theatrical spotlight breaker thump ("텅!")
+  playTone(76, 0.0, 0.22, 'sine', 0.18 + t * 0.06, 36);
+  playNoiseBurst(0.0, 0.024, 0.15, 1900, 'bandpass', 1.8);
+  playNoiseBurst(0.004, 0.018, 0.11, 4600, 'highpass', 1.4);
+
+  // Rich royal gold harmonic swell
+  const f = chord[step - 1];
+  playTone(f, 0.01, 0.58 + t * 0.25, 'triangle', 0.12 + t * 0.06, f);
+  playTone(f * 0.5, 0.02, 0.52 + t * 0.22, 'sine', 0.08 + t * 0.04, f * 0.5);
+  playTone(f * 1.5, 0.05, 0.45 + t * 0.22, 'sine', 0.055 + t * 0.045, f * 1.5);
+
+  if (stepVal >= maxVal) {
+    // Grand royal gold fanfare shimmer!
+    playTone(440.0, 0.04, 1.10, 'triangle', 0.10, 440.0);
+    playTone(659.25, 0.08, 1.10, 'sine', 0.10, 659.25);
+    playTone(880.0, 0.12, 1.15, 'triangle', 0.11, 880.0);
+    playTone(1318.51, 0.16, 1.20, 'sine', 0.11, 1318.51);
+    playBladeSweep(0.06, 0.55, 0.08, 1200, 6400, 2600);
+  }
+}
+
+/** CHA Stop tension: next spotlight flashes then crackles ("지지직") and dies out */
+export function playChaSpotlightFizzle(lockedVal = 1) {
+  if (!enabled) return;
+  // Brief power surge flash click
+  playTone(960, 0.0, 0.055, 'sine', 0.11, 620);
+  playNoiseBurst(0.0, 0.018, 0.13, 3800, 'highpass', 1.8);
+  // Electrical filament sputter ("지지직")
+  playNoiseBurst(0.07, 0.045, 0.12, 5400, 'bandpass', 3.0);
+  playNoiseBurst(0.13, 0.038, 0.10, 6200, 'highpass', 2.4);
+  playNoiseBurst(0.19, 0.055, 0.085, 4200, 'bandpass', 2.6);
+  playTone(140, 0.08, 0.24, 'sawtooth', 0.06, 52);
+  // Confirming warm stage glow chord at current locked tier
+  const f = 329.63 + Math.min(6, lockedVal) * 40;
+  playTone(f, 0.22, 0.52, 'sine', 0.07, f);
+}
+
+/** Split-screen 2d6 convergence merge burst into final total */
+export function playCutsceneMergeBurst(outcomeTier = 'neutral', themeKey = 'DEFAULT') {
+  if (!enabled) return;
+  const tk = normKey(themeKey);
+  playBladeSweep(0.0, 0.38, 0.11, 320, 3600, 920);
+  playTone(68, 0.18, 0.36, 'sine', 0.22, 32);
+  const root = outcomeTier === 'miss' ? 220 : (outcomeTier === 'success' || outcomeTier === 'critical' ? 523.25 : 392.0);
+  playTone(root, 0.18, 0.65, 'triangle', 0.12, root);
+  if (tk === 'WIS' || tk === 'INT') {
+    playTone(root * 1.5, 0.20, 0.62, 'sine', 0.09, root * 1.5);
+  }
+}
+
 
 
 

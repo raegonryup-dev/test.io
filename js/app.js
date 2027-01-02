@@ -1,19 +1,20 @@
 // Main Application Controller for Web TRPG VTT Platform (Dungeon World + D&D Extensible)
 import { loadRuleset, applyCustomJsonOverride, rebuildRulesetIndexes, formatSigned, dwStatModifier, parsePiercingFromTags, STAT_KEYS } from './rulesLoader.js';
 import { parseCommand, rollExpression, formatRollBreakdown } from './diceEngine.js';
-import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt14';
-import { renderCharacterSheet, createDefaultCharacter } from './sheetManager.js?v=vtt14';
-import { renderMonsterTracker, calculateArmorDamage } from './monsterTracker.js?v=vtt14';
+import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt20';
+import { renderCharacterSheet, createDefaultCharacter } from './sheetManager.js?v=vtt20';
+import { renderMonsterTracker, calculateArmorDamage } from './monsterTracker.js?v=vtt20';
 import { buildSessionMarkdown, buildSessionText, downloadTextFile } from './exporter.js';
-import { createFirebaseAdapter } from './realtimeFirebase.js?v=vtt14';
-import { createP2PAdapter } from './realtimeP2P.js?v=vtt14';
-import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound, playPingSound } from './soundFx.js?v=vtt14';
-import { enqueueImpactRoll } from './impactOverlay.js?v=vtt19';
-import { resolveRollTheme, getRollTheme } from './rollThemes.js?v=vtt14';
+import { createFirebaseAdapter } from './realtimeFirebase.js?v=vtt20';
+import { createP2PAdapter } from './realtimeP2P.js?v=vtt20';
+import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound, playPingSound } from './soundFx.js?v=vtt20';
+import { enqueueImpactRoll, isImportantRoll } from './impactOverlay.js?v=vtt20';
+import { resolveRollTheme, getRollTheme } from './rollThemes.js?v=vtt20';
 
 const THEME_KEY = 'vtt_theme_v1';
 const NICK_KEY = 'vtt_nick_v1';
 const MODE_KEY = 'vtt_conn_mode_v1';
+const CUTSCENE_PREF_KEY = 'vtt_cutscene_pref_v1';
 
 if (typeof window !== 'undefined') {
   window.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
@@ -519,6 +520,50 @@ document.getElementById('soundToggleBtn')?.addEventListener('click', () => {
   showToast(next ? '효과음이 켜졌습니다.' : '효과음이 꺼졌습니다.');
 });
 
+function getCutscenePref() {
+  const raw = localStorage.getItem(CUTSCENE_PREF_KEY);
+  if (raw === 'important' || raw === 'off') return raw;
+  return 'all';
+}
+
+function setCutscenePref(val) {
+  const next = (val === 'important' || val === 'off') ? val : 'all';
+  localStorage.setItem(CUTSCENE_PREF_KEY, next);
+  return next;
+}
+
+function refreshCutsceneFilterBtn() {
+  const pref = getCutscenePref();
+  const label = pref === 'important'
+    ? '🎞 컷씬: 중요'
+    : (pref === 'off' ? '🎞 컷씬: 끄기' : '🎞 컷씬: 전체');
+  const title = pref === 'important'
+    ? '중요 판정(6- 실패 / 10+ 성공 / 대성공)에만 컷씬 표시 · 클릭하여 변경'
+    : (pref === 'off' ? '컷씬 연출 꺼짐 (효과음만 재생) · 클릭하여 변경' : '모든 판정 컷씬 표시 · 클릭하여 변경');
+  for (const id of ['cutsceneFilterBtn', 'mobCutsceneFilterBtn']) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    btn.textContent = label;
+    btn.title = title;
+    btn.classList.toggle('btn-cutscene-important', pref === 'important');
+    btn.classList.toggle('btn-cutscene-off', pref === 'off');
+  }
+}
+
+function cycleCutscenePref() {
+  const cur = getCutscenePref();
+  const next = cur === 'all' ? 'important' : (cur === 'important' ? 'off' : 'all');
+  setCutscenePref(next);
+  refreshCutsceneFilterBtn();
+  const toastMsg = next === 'important'
+    ? '컷씬 설정: 중요 판정만 (6- / 10+ / 대성공)'
+    : (next === 'off' ? '컷씬 설정: 끄기' : '컷씬 설정: 전체 연출');
+  showToast(toastMsg);
+}
+
+document.getElementById('cutsceneFilterBtn')?.addEventListener('click', cycleCutscenePref);
+document.getElementById('mobCutsceneFilterBtn')?.addEventListener('click', cycleCutscenePref);
+
 function getImpactMode() {
   const raw = roomState.session?.impactMode;
   if (raw === 'strong') return 'strong';
@@ -533,7 +578,7 @@ document.getElementById('impactModeBtn')?.addEventListener('click', async () => 
   const labels = {
     off: '임팩트 OFF',
     on: '⚡ 임팩트 ON (시네마틱 2D 연출)',
-    strong: '🎬 강 임팩트 ON (3D 주사위 영화 컷씬)',
+    strong: '🎬 강 임팩트 ON (6대 능력치 전용 컷씬 · 3D 시뮬레이션)',
   };
   try {
     await adapter.setImpactMode?.(next);
@@ -1588,7 +1633,11 @@ function processIncomingMessageEffects(messages = []) {
       showEphemeralRollInChat(m);
       const actor = resolveRollActor(m);
       const theme = resolveRollTheme(m, actor);
-      if (impactMode !== 'off') {
+      const cutscenePref = getCutscenePref();
+      const shouldPlayCutscene = impactMode !== 'off'
+        && cutscenePref !== 'off'
+        && (cutscenePref === 'all' || isImportantRoll(m));
+      if (shouldPlayCutscene) {
         enqueueImpactRoll(m, actor, {
           mode: impactMode,
           onComplete({ tokenId, isCrit, isCombat, isMonster, themeKey }) {
@@ -1732,6 +1781,7 @@ function onRoomUpdate(nextState) {
 async function bootstrap() {
   applyTheme(theme);
   refreshSoundBtn();
+  refreshCutsceneFilterBtn();
   initRollDragSystem();
   renderMacroBar();
 

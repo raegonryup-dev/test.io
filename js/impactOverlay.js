@@ -4,9 +4,9 @@
 // - Sharp manga-style Critical Cut-in tailored to each stat
 // - Invokes onComplete({ tokenId, isCrit, isCombat, isMonster, outcomeTier, themeKey })
 
-import { playDiceRollStart, playDieStop, playOutcomeSound } from './soundFx.js?v=vtt14';
-import { resolveRollTheme } from './rollThemes.js?v=vtt14';
-import { playCinematicDice3D } from './cinematicDice3D.js?v=vtt19';
+import { playDiceRollStart, playDieStop, playOutcomeSound } from './soundFx.js?v=vtt20';
+import { resolveRollTheme } from './rollThemes.js?v=vtt20';
+import { playCinematicDice3D } from './cinematicDice3D.js?v=vtt20';
 
 function esc(str) {
   return String(str ?? '').replace(/[&<>"']/g, (c) => ({
@@ -58,6 +58,16 @@ export function isCriticalRoll(msg, parsedDice) {
       if (parsedDice.dice.every((d) => Number(d.value) === sides)) return true;
     }
   }
+  return false;
+}
+
+export function isImportantRoll(msg, parsed = null) {
+  const p = msg?.payload || {};
+  const tier = p.dwOutcome?.tier;
+  if (tier === 'success' || tier === 'miss') return true; // 10+ or 6-
+  if (p.d20Tag === 'nat20' || p.d20Tag === 'nat1') return true;
+  const parsedDice = parsed || parseBreakdownDice(p.breakdown || msg?.text || '');
+  if (isCriticalRoll(msg, parsedDice)) return true;
   return false;
 }
 
@@ -286,18 +296,89 @@ function playNext() {
 
   document.body.appendChild(overlay);
   const timers = [];
+  let revealed = false;
   let finished = false;
-  activeRun = { el: overlay, timers };
 
   const finish = () => {
     if (finished) return;
     finished = true;
+    window.removeEventListener('keydown', onKeyDown, true);
     clearActiveRun();
     fireTokenCallback();
     if (queue.length > 0) playNext();
   };
 
-  overlay.addEventListener('click', finish);
+  const revealNow = (isManualSkip = false) => {
+    if (revealed || finished) return;
+    revealed = true;
+    // Ensure all dice slots show final rolled values immediately
+    diceList.forEach((d, idx) => {
+      const slot = overlay.querySelector(`[data-die-idx="${idx}"]`);
+      if (!slot) return;
+      const valEl = slot.querySelector('.impact-die-val');
+      if (valEl) valEl.textContent = String(d.value);
+      slot.classList.add('landed');
+    });
+    overlay.classList.add('revealed');
+    playOutcomeSound(outcomeTier, isCombat, isMonster, theme.key);
+
+    if (isManualSkip) {
+      timers.push(setTimeout(() => {
+        overlay.classList.add('leaving');
+        fireTokenCallback();
+        timers.push(setTimeout(finish, 220));
+      }, 1100));
+    } else if (isCrit) {
+      timers.push(setTimeout(() => overlay.classList.add('crit-in'), 220));
+      timers.push(setTimeout(() => {
+        overlay.classList.add('crit-out');
+        fireTokenCallback();
+      }, 1300));
+      timers.push(setTimeout(() => {
+        overlay.classList.add('leaving');
+        timers.push(setTimeout(finish, 220));
+      }, 1640));
+    } else {
+      timers.push(setTimeout(() => {
+        overlay.classList.add('leaving');
+        fireTokenCallback();
+        timers.push(setTimeout(finish, 240));
+      }, isCombat ? 1100 : 1200));
+    }
+  };
+
+  const handleSkipAction = () => {
+    if (finished) return;
+    if (!revealed) {
+      for (const t of timers) clearTimeout(t);
+      timers.length = 0;
+      revealNow(true);
+      return;
+    }
+    finish();
+  };
+
+  const onKeyDown = (e) => {
+    if (e.code === 'Space' || e.key === ' ' || e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      handleSkipAction();
+    }
+  };
+
+  activeRun = {
+    el: overlay,
+    timers,
+    cancel: () => {
+      finished = true;
+      for (const t of timers) clearTimeout(t);
+      window.removeEventListener('keydown', onKeyDown, true);
+      overlay.remove();
+    },
+  };
+
+  overlay.addEventListener('click', handleSkipAction);
+  window.addEventListener('keydown', onKeyDown, true);
 
   // Start rolling sound tailored to stat
   playDiceRollStart(isCombat, theme.key);
@@ -309,6 +390,7 @@ function playNext() {
   const shouldShake = isCombat || theme.key === 'STR' || theme.key === 'CON' || isMonster;
   diceList.forEach((d, idx) => {
     timers.push(setTimeout(() => {
+      if (revealed || finished) return;
       const slot = overlay.querySelector(`[data-die-idx="${idx}"]`);
       if (!slot) return;
       const valEl = slot.querySelector('.impact-die-val');
@@ -325,32 +407,5 @@ function playNext() {
 
   // Reveal final sum + outcome directly over map
   const revealMs = firstStopMs + diceList.length * stepMs + 200;
-  timers.push(setTimeout(() => {
-    overlay.classList.add('revealed');
-    playOutcomeSound(outcomeTier, isCombat, isMonster, theme.key);
-  }, revealMs));
-
-  if (isCrit) {
-    // Tekken-style sharp cut-in: SLASH IN -> HOLD -> SLASH OUT horizontally
-    const cutInStart = revealMs + 220;
-    timers.push(setTimeout(() => {
-      overlay.classList.add('crit-in');
-    }, cutInStart));
-
-    timers.push(setTimeout(() => {
-      overlay.classList.add('crit-out');
-      fireTokenCallback();
-    }, cutInStart + 1080));
-
-    timers.push(setTimeout(() => {
-      overlay.classList.add('leaving');
-      timers.push(setTimeout(finish, 220));
-    }, cutInStart + 1420));
-  } else {
-    timers.push(setTimeout(() => {
-      overlay.classList.add('leaving');
-      fireTokenCallback();
-      timers.push(setTimeout(finish, 240));
-    }, revealMs + (isCombat ? 1100 : 1200)));
-  }
+  timers.push(setTimeout(() => revealNow(false), revealMs));
 }

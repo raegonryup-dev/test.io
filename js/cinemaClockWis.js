@@ -10,7 +10,8 @@ import {
   playWisClockTick,
   playWisClockLockStall,
   playOutcomeSound,
-} from './soundFx.js?v=vtt14';
+} from './soundFx.js?v=vtt20';
+import { playStatCutscene2D } from './cinemaStatCutscenes.js?v=vtt20';
 
 // ============================================================================
 // PURE GEOMETRY & TIMELINE HELPERS (NODE-SAFE)
@@ -458,6 +459,9 @@ function buildCritEmblemHtml(style) {
 // DEDICATED WIS ARCANE MAGIC-CIRCLE CLOCK CUTSCENE ORCHESTRATOR
 // ============================================================================
 export function playArcaneClockWisCutscene(opts = {}) {
+  if (!opts.legacy) {
+    return playStatCutscene2D({ ...opts, statKey: 'WIS' });
+  }
   const {
     msg,
     actorInfo = {},

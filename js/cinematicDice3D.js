@@ -1,7 +1,6 @@
 // Self-contained zero-dependency WebGL 3D & Canvas 2D Strong Impact Cutscene Router
-// - Default: Vast Minimalist Simulation Map (very far, high parabolic throw, far side shot -> impact close-up)
-// - STR: Dedicated 3D Forge Weapon-Enhancement Cutscene (uniform-number die + screen-covering giant hammer)
-// - WIS: Dedicated HiDPI 2D Arcane Magic-Circle Clock (swept-angle reveal, 1..6 left-to-right, 1500ms tick + stall recoil)
+// - Default (damage rolls & general dice): Vast Minimalist Simulation Map (far high parabola -> close-up shockwave)
+// - 6 Ability Checks (STR/WIS/DEX/CON/INT/CHA): Unified HiDPI 2D Split-Screen Cutscene Engine (cinemaStatCutscenes.js)
 // - Exact Power-of-Two (POT) procedural texture atlases so WebGL 1 mipmaps NEVER sample black
 // - Pure math/mesh/physics exports are Node-safe (no DOM access at module top-level)
 
@@ -12,9 +11,8 @@ import {
   playCinemaGroundShockwave,
   playDieStop,
   playOutcomeSound,
-} from './soundFx.js?v=vtt14';
-import { playForgeStrCutscene } from './cinemaForge3D.js?v=vtt19';
-import { playArcaneClockWisCutscene } from './cinemaClockWis.js?v=vtt17';
+} from './soundFx.js?v=vtt20';
+import { playStatCutscene2D } from './cinemaStatCutscenes.js?v=vtt20';
 
 // ============================================================================
 // PURE 3D MATH & QUATERNION HELPERS (EXPORTED FOR UNIT VERIFICATION)
@@ -1653,17 +1651,21 @@ function buildCritEmblemHtml(style) {
 // ============================================================================
 // STRONG IMPACT CUTSCENE ROUTER + VAST MINIMALIST SIMULATION MAP
 // ============================================================================
+const DEDICATED_STAT_KEYS = new Set(['STR', 'WIS', 'DEX', 'CON', 'INT', 'CHA']);
+
 export function playCinematicDice3D(opts = {}) {
   const themeKey = String(opts?.theme?.key || '').toUpperCase();
+  const rawMsg = opts?.msg;
+  const explicitStat = String(rawMsg?.payload?.statKey || '').trim().toUpperCase();
+  const isDamageRoll = !explicitStat && (
+    rawMsg?.type === 'damage'
+    || /피해|damage/i.test(`${rawMsg?.payload?.label || ''} ${rawMsg?.text || ''}`)
+  );
 
-  // Route WIS rolls -> Dedicated HiDPI 2D Arcane Magic-Circle Clock
-  if (themeKey === 'WIS') {
-    return playArcaneClockWisCutscene(opts);
-  }
-
-  // Route STR rolls -> Dedicated HiDPI 2D Forge Weapon-Enhancement Cutscene
-  if (themeKey === 'STR') {
-    return playForgeStrCutscene(opts);
+  // Route all 6 ability checks -> Unified HiDPI 2D Split-Screen Cutscene Engine
+  // Damage rolls & general dice fall through to the Vast Minimalist Simulation Map
+  if (!isDamageRoll && DEDICATED_STAT_KEYS.has(themeKey)) {
+    return playStatCutscene2D({ ...opts, statKey: themeKey });
   }
 
   const ctx = initSharedGL();
@@ -1729,7 +1731,7 @@ export function playCinematicDice3D(opts = {}) {
       </div>
     </div>
     <div class="cinema-letterbox bottom">
-      <span class="cinema-skip-hint">클릭하여 건너뛰기</span>
+      <span class="cinema-skip-hint">클릭 · Space · ESC 건너뛰기</span>
     </div>
     ${isCrit ? `
       <div class="crit-cutin" id="critCutinLayer">
@@ -1854,6 +1856,8 @@ export function playCinematicDice3D(opts = {}) {
   let ringStartMs = -9999;
   let lastCutId = '';
   let finaleFired = false;
+  let skippedToResult = false;
+  let virtualElapsedOffset = 0;
   let finished = false;
   let rafId = null;
   let lastNow = performance.now();
@@ -1890,6 +1894,20 @@ export function playCinematicDice3D(opts = {}) {
     tallyBar.appendChild(chip);
   };
 
+  const rebuildAllTallyChips = () => {
+    if (!tallyBar) return;
+    tallyBar.innerHTML = '';
+    for (const d of dieStates) {
+      addTallyChip(d);
+    }
+    if (parsed.modText) {
+      const modEl = document.createElement('span');
+      modEl.className = 'cinema-tally-mod';
+      modEl.textContent = parsed.modText;
+      tallyBar.appendChild(modEl);
+    }
+  };
+
   const cleanup = () => {
     if (finished) return;
     finished = true;
@@ -1899,6 +1917,7 @@ export function playCinematicDice3D(opts = {}) {
     }
     for (const t of timers) clearTimeout(t);
     window.removeEventListener('resize', resizeCanvas);
+    window.removeEventListener('keydown', onKeyDown, true);
     if (ctx.canvas.parentElement === stageWrap) {
       stageWrap.removeChild(ctx.canvas);
     }
@@ -1909,7 +1928,69 @@ export function playCinematicDice3D(opts = {}) {
     onFireToken?.();
     onDone?.();
   };
-  overlay.addEventListener('click', cleanup);
+
+  const revealFinale = (isManualSkip = false) => {
+    if (finaleFired) return;
+    finaleFired = true;
+    rebuildAllTallyChips();
+    overlay.classList.add('revealed');
+    playOutcomeSound(outcomeTier, isCombat, isMonster, theme?.key);
+
+    if (isManualSkip) {
+      timers.push(setTimeout(() => {
+        overlay.classList.add('leaving');
+        onFireToken?.();
+        timers.push(setTimeout(cleanup, 220));
+      }, 1250));
+    } else if (isCrit) {
+      timers.push(setTimeout(() => overlay.classList.add('crit-in'), 360));
+      timers.push(setTimeout(() => {
+        overlay.classList.add('crit-out');
+        onFireToken?.();
+      }, 1680));
+      timers.push(setTimeout(() => {
+        overlay.classList.add('leaving');
+        timers.push(setTimeout(cleanup, 260));
+      }, 2100));
+    } else {
+      timers.push(setTimeout(() => {
+        overlay.classList.add('leaving');
+        onFireToken?.();
+        timers.push(setTimeout(cleanup, 260));
+      }, 1950));
+    }
+  };
+
+  const handleSkipAction = () => {
+    if (finished) return;
+    if (!finaleFired) {
+      skippedToResult = true;
+      virtualElapsedOffset = finaleStartMs - (performance.now() - startMs) + 120;
+      for (const d of dieStates) {
+        d.visible = true;
+        d.locked = true;
+        d.slowMoFired = true;
+        d.impactFired.fill(true);
+        d.flash = 0;
+        d.pos = [d.dockX, d.sim.finalPos[1] * dieScale, d.dockZ];
+        d.quat = d.sim.finalQuat;
+      }
+      revealFinale(true);
+      return;
+    }
+    cleanup();
+  };
+
+  const onKeyDown = (e) => {
+    if (e.code === 'Space' || e.key === ' ' || e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      handleSkipAction();
+    }
+  };
+
+  overlay.addEventListener('click', handleSkipAction);
+  window.addEventListener('keydown', onKeyDown, true);
 
   // Two-phase time dilation: graceful slow-mo flight over towering arc -> hitstop close-up impact
   const mapLocalTToSim = (localT, sim) => {
@@ -1936,7 +2017,7 @@ export function playCinematicDice3D(opts = {}) {
     if (finished) return;
     const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - lastNow) / 1000));
     lastNow = nowMs;
-    const elapsed = nowMs - startMs;
+    const elapsed = (nowMs - startMs) + virtualElapsedOffset;
     const sec = elapsed / 1000;
 
     const inIntro = elapsed < introMs;
@@ -1999,24 +2080,26 @@ export function playCinematicDice3D(opts = {}) {
       }
 
       // Trigger first ground-impact shockwave (k===0) & secondary bounces (k>=1)
-      for (let k = 0; k < d.sim.impacts.length; k += 1) {
-        const imp = d.sim.impacts[k];
-        if (!d.impactFired[k] && tSim >= imp.tSim) {
-          d.impactFired[k] = true;
-          const impW = [imp.pos[0] * dieScale + d.dockX, 0.06, imp.pos[2] * dieScale + d.dockZ];
-          if (k === 0) {
-            playCinemaGroundShockwave(theme?.key);
-            wavePos = [impW[0], 0, impW[2]];
-            waveStartMs = elapsed;
-            waveStrength = clamp(imp.impulse / 3.2, 0.85, 1.35);
-            shock3DPos = [impW[0], 0, impW[2]];
-            shock3DStartMs = elapsed;
-            spawnImpactSparks(impW, 44, 1.25);
-            flashImpact();
-          } else {
-            const intensity = clamp(imp.impulse / 3.6, 0.28, 0.95);
-            playCinemaDieBounce(intensity, theme?.key);
-            spawnImpactSparks(impW, 12, intensity * 0.75);
+      if (!skippedToResult) {
+        for (let k = 0; k < d.sim.impacts.length; k += 1) {
+          const imp = d.sim.impacts[k];
+          if (!d.impactFired[k] && tSim >= imp.tSim) {
+            d.impactFired[k] = true;
+            const impW = [imp.pos[0] * dieScale + d.dockX, 0.06, imp.pos[2] * dieScale + d.dockZ];
+            if (k === 0) {
+              playCinemaGroundShockwave(theme?.key);
+              wavePos = [impW[0], 0, impW[2]];
+              waveStartMs = elapsed;
+              waveStrength = clamp(imp.impulse / 3.2, 0.85, 1.35);
+              shock3DPos = [impW[0], 0, impW[2]];
+              shock3DStartMs = elapsed;
+              spawnImpactSparks(impW, 44, 1.25);
+              flashImpact();
+            } else {
+              const intensity = clamp(imp.impulse / 3.6, 0.28, 0.95);
+              playCinemaDieBounce(intensity, theme?.key);
+              spawnImpactSparks(impW, 12, intensity * 0.75);
+            }
           }
         }
       }
@@ -2092,37 +2175,11 @@ export function playCinematicDice3D(opts = {}) {
       fovDeg = 42;
 
       if (!finaleFired) {
-        finaleFired = true;
-        if (parsed.modText && tallyBar) {
-          const modEl = document.createElement('span');
-          modEl.className = 'cinema-tally-mod';
-          modEl.textContent = parsed.modText;
-          tallyBar.appendChild(modEl);
-        }
-        overlay.classList.add('revealed');
-        playOutcomeSound(outcomeTier, isCombat, isMonster, theme?.key);
-
-        if (isCrit) {
-          timers.push(setTimeout(() => overlay.classList.add('crit-in'), 360));
-          timers.push(setTimeout(() => {
-            overlay.classList.add('crit-out');
-            onFireToken?.();
-          }, 1680));
-          timers.push(setTimeout(() => {
-            overlay.classList.add('leaving');
-            timers.push(setTimeout(cleanup, 260));
-          }, 2100));
-        } else {
-          timers.push(setTimeout(() => {
-            overlay.classList.add('leaving');
-            onFireToken?.();
-            timers.push(setTimeout(cleanup, 260));
-          }, 1950));
-        }
+        revealFinale(false);
       }
     }
 
-    if (curCutId !== lastCutId && lastCutId !== '') {
+    if (curCutId !== lastCutId && lastCutId !== '' && !skippedToResult) {
       flashCut();
     }
     lastCutId = curCutId;
