@@ -24,15 +24,23 @@ function easeOutBack(x) {
   return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
 }
 
+const START_ANGLE = -Math.PI * 0.5; // 12 o'clock top
+const FULL_CIRCLE = Math.PI * 2;
+
+function easeInOutCubic(x) {
+  const t = clamp(x, 0, 1);
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
 /**
- * Distributes 1..sides strictly left-to-right across the upper semicircular arc
- * from -PI (9 o'clock, far left) clockwise through -PI/2 (12 o'clock) to 0 (3 o'clock, far right).
+ * Distributes 1..sides evenly clockwise around the FULL 360-degree circle
+ * starting at -PI/2 (12 o'clock). For d6: 1=-90°, 2=-30°, 3=30°, 4=90°, 5=150°, 6=210°.
  */
 export function computeWisTickAngles(sides = 6) {
   const n = Math.max(2, Math.round(Number(sides) || 6));
   const out = [];
   for (let v = 1; v <= n; v += 1) {
-    const angle = -Math.PI + ((v - 1) / (n - 1)) * Math.PI;
+    const angle = START_ANGLE + ((v - 1) / n) * FULL_CIRCLE;
     out.push({ value: v, angle });
   }
   return out;
@@ -52,7 +60,7 @@ export function buildWisClockTimeline(diceList = [], sides = 6) {
     : Math.round(Math.max(320, Math.min(1500, 9000 / Math.max(6, maxFace))));
   const introMs = 850;
   const postStallHoldMs = 680;
-  const resetSweepMs = 360;
+  const resetSweepMs = 750; // Smooth camera pan to adjacent magic circle
 
   let cursor = introMs;
   const dicePlans = [];
@@ -115,13 +123,13 @@ export function buildWisClockTimeline(diceList = [], sides = 6) {
  */
 export function sampleWisNeedleState(diePlan, globalMs) {
   const maxFace = Math.max(2, diePlan.sides || 6);
-  const valToAngle = (v) => -Math.PI + ((clamp(v, 1, maxFace) - 1) / (maxFace - 1)) * Math.PI;
+  const valToAngle = (v) => START_ANGLE + ((clamp(v, 1, maxFace) - 1) / maxFace) * FULL_CIRCLE;
   const targetAngle = valToAngle(diePlan.targetVal);
 
   if (globalMs < diePlan.startMs) {
     return {
-      angle: -Math.PI,
-      litAngle: -Math.PI + 0.03,
+      angle: START_ANGLE,
+      litAngle: START_ANGLE + 0.03,
       activeStepVal: 1,
       tierNorm: 0,
       phase: 'waiting',
@@ -132,8 +140,8 @@ export function sampleWisNeedleState(diePlan, globalMs) {
   }
 
   let currentVal = 1;
-  let angle = -Math.PI;
-  let litAngle = -Math.PI + 0.035;
+  let angle = START_ANGLE;
+  let litAngle = START_ANGLE + 0.035;
   let phase = 'hold_one';
   let shakeAmp = 0;
   let isStallHit = false;
@@ -152,7 +160,7 @@ export function sampleWisNeedleState(diePlan, globalMs) {
         const u = dt / 210;
         const eased = easeOutBack(u);
         angle = fromA + (toA - fromA) * eased;
-        litAngle = Math.max(-Math.PI + 0.035, Math.min(toA + 0.03, angle));
+        litAngle = Math.max(START_ANGLE + 0.035, Math.min(toA + 0.03, angle));
         phase = 'advancing';
       } else {
         angle = toA;
@@ -171,7 +179,7 @@ export function sampleWisNeedleState(diePlan, globalMs) {
         // Lunge forward as if moving to next tick
         const u = easeOutCubic(dt / 75);
         angle = targetAngle + lurchRad * u;
-        litAngle = Math.min(0.06, Math.max(targetAngle, angle));
+        litAngle = Math.min(START_ANGLE + FULL_CIRCLE - 0.01, Math.max(targetAngle, angle));
         shakeAmp = 2.0 * u;
       } else if (dt < 620) {
         // Hit arcane barrier "탁!" -> snap back with rapid damped spring vibration
@@ -644,22 +652,60 @@ export function playArcaneClockWisCutscene(opts = {}) {
     const screenCx = viewW * 0.5;
     const screenCy = viewH * 0.52;
     const screenR = dialObj ? dialObj.R * dialScale : Math.min(viewW, viewH) * 0.36;
+    const clockSpacing = screenR * 2.58;
 
-    // Sample current needle & swept light state
-    let needleState = {
-      angle: -Math.PI,
-      litAngle: -Math.PI + 0.035,
-      activeStepVal: 1,
-      tierNorm: 0,
-      phase: 'intro',
-      shakeAmp: 0,
-      isStallHit: false,
-      stallBurst: 0,
-    };
+    // Camera target in world space (origin = clock 0 center)
+    let camX = 0;
+    let camZoom = 1.0;
+    if (inFinale) {
+      const finAge = clamp((elapsed - finaleStartMs) / 650, 0, 1);
+      const easeF = easeInOutCubic(finAge);
+      const centerAllX = ((N - 1) * clockSpacing) * 0.5;
+      const totalSpanW = (N - 1) * clockSpacing + screenR * 2.55;
+      const fitZoom = Math.min(1.0, (viewW * 0.90) / Math.max(1, totalSpanW));
+      const fromX = (N - 1) * clockSpacing;
+      camX = fromX + (centerAllX - fromX) * easeF;
+      camZoom = 1.0 + (fitZoom - 1.0) * easeF;
+    } else if (!inIntro) {
+      const curEnd = plan.endMs;
+      if (activeIdx < N - 1 && elapsed > curEnd) {
+        // Smooth cinematic camera pan from clock i to clock i+1
+        const nextPlan = dicePlans[activeIdx + 1];
+        const u = clamp((elapsed - curEnd) / Math.max(1, nextPlan.startMs - curEnd), 0, 1);
+        camX = (activeIdx + easeInOutCubic(u)) * clockSpacing;
+        camZoom = 1.0 - 0.14 * Math.sin(u * Math.PI);
+      } else {
+        camX = activeIdx * clockSpacing;
+        camZoom = 1.0;
+      }
+    }
+
+    // Sample needle states for all N magic circles
+    const allStates = dicePlans.map((pl, idx) => {
+      if (inIntro || elapsed < pl.startMs) {
+        return {
+          angle: START_ANGLE,
+          litAngle: START_ANGLE + 0.035,
+          activeStepVal: 1,
+          tierNorm: 0,
+          phase: 'waiting',
+          shakeAmp: 0,
+          isStallHit: false,
+          stallBurst: 0,
+        };
+      }
+      if (inFinale || elapsed >= pl.endMs) {
+        const s = sampleWisNeedleState(pl, pl.endMs);
+        return { ...s, shakeAmp: 0, stallBurst: 0 };
+      }
+      return sampleWisNeedleState(pl, elapsed);
+    });
+
+    const activeState = allStates[activeIdx];
+    const activeWorldX = activeIdx * clockSpacing;
 
     if (!inIntro && !inFinale) {
-      needleState = sampleWisNeedleState(plan, elapsed);
-      // Fire escalating beat audio + shockwaves + particles
+      // Fire escalating beat audio + shockwaves + particles on the active clock
       for (let bi = 0; bi < plan.beats.length; bi += 1) {
         const b = plan.beats[bi];
         const bf = beatFired[activeIdx][bi];
@@ -667,15 +713,14 @@ export function playArcaneClockWisCutscene(opts = {}) {
           bf.hit = true;
           const tNorm = clamp((b.toVal - 1) / Math.max(1, maxFace - 1), 0, 1);
           const tk = ticks[clamp(b.toVal - 1, 0, ticks.length - 1)];
-          const tx = screenCx + Math.cos(tk.angle) * screenR * 0.745;
-          const ty = screenCy + Math.sin(tk.angle) * screenR * 0.745;
+          const tx = activeWorldX + Math.cos(tk.angle) * screenR * 0.745;
+          const ty = Math.sin(tk.angle) * screenR * 0.745;
           playWisClockTick(b.toVal, maxFace);
           triggerClockFlash(0.25 + tNorm * 0.75);
-          // Escalating ring count: 1 -> 2 -> 3 -> 4 -> 5!
           const ringCnt = 1 + Math.round(tNorm * 3.5);
           for (let r = 0; r < ringCnt; r += 1) {
             shockRings.push({
-              x: screenCx, y: screenCy,
+              x: activeWorldX, y: 0,
               rStart: screenR * (0.20 + r * 0.06),
               rEnd: screenR * (1.25 + tNorm * 0.45 + r * 0.14),
               age: -r * 0.055,
@@ -686,15 +731,15 @@ export function playArcaneClockWisCutscene(opts = {}) {
           }
           const ptCnt = [18, 30, 46, 64, 90][clamp(Math.round(tNorm * 4), 0, 4)];
           spawnMagicBurst(tx, ty, tNorm, Math.round(ptCnt * 0.65));
-          spawnMagicBurst(screenCx, screenCy, tNorm, Math.round(ptCnt * 0.35));
+          spawnMagicBurst(activeWorldX, 0, tNorm, Math.round(ptCnt * 0.35));
           showClockBadge(b.toVal >= maxFace ? `✦ ${b.toVal} · 각성!` : `✦ ${b.toVal}`, b.toVal >= maxFace ? 'is-max' : '');
         }
         if (b.type === 'stall' && elapsed >= b.timeMs + 75 && !bf.stallTriggered) {
           bf.stallTriggered = true;
           const tk = ticks[clamp(b.toVal - 1, 0, ticks.length - 1)];
           const barAngle = tk.angle + 0.095;
-          const bx = screenCx + Math.cos(barAngle) * screenR * 0.745;
-          const by = screenCy + Math.sin(barAngle) * screenR * 0.745;
+          const bx = activeWorldX + Math.cos(barAngle) * screenR * 0.745;
+          const by = Math.sin(barAngle) * screenR * 0.745;
           playWisClockLockStall(b.toVal, maxFace);
           spawnMagicBurst(bx, by, 0.55, 28, true);
           shockRings.push({
@@ -705,16 +750,12 @@ export function playArcaneClockWisCutscene(opts = {}) {
         }
       }
 
-      if (needleState.phase === 'locked' && !dieLocked[activeIdx]) {
+      if (activeState.phase === 'locked' && !dieLocked[activeIdx]) {
         dieLocked[activeIdx] = true;
         lockedMarks.push({ dieIdx: activeIdx, val: plan.targetVal });
         addTallyChip(plan);
       }
     } else if (inFinale) {
-      needleState.angle = -Math.PI + ((plan.targetVal - 1) / Math.max(1, maxFace - 1)) * Math.PI;
-      needleState.litAngle = 0.04; // Full upper arc radiant in celebratory finale!
-      needleState.tierNorm = 1.0;
-
       if (!finaleFired) {
         finaleFired = true;
         if (parsed.modText && tallyBar) {
@@ -746,9 +787,8 @@ export function playArcaneClockWisCutscene(opts = {}) {
       }
     }
 
-    // ---- RENDER HIDPI 2D ARCANE MAGIC-CIRCLE CLOCK ----
+    // ---- RENDER HIDPI 2D ARCANE MAGIC-CIRCLE CLOCKS (WORLD SPACE CAMERA) ----
     ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-    // Deep cosmic indigo background
     const bgGrad = ctx2d.createRadialGradient(screenCx, screenCy, screenR * 0.1, screenCx, screenCy, Math.max(viewW, viewH) * 0.72);
     bgGrad.addColorStop(0, inFinale ? '#1d1038' : '#120d24');
     bgGrad.addColorStop(0.55, '#070612');
@@ -756,169 +796,194 @@ export function playArcaneClockWisCutscene(opts = {}) {
     ctx2d.fillStyle = bgGrad;
     ctx2d.fillRect(0, 0, viewW, viewH);
 
-    // Subtle twinkling astral stars
+    // Subtle parallax twinkling astral stars
     for (const st of stars) {
       const tw = 0.25 + 0.55 * (Math.sin(sec * st.spd + st.phase) * 0.5 + 0.5);
+      const px = ((st.x * viewW - camX * 0.12) % viewW + viewW) % viewW;
       ctx2d.fillStyle = `rgba(216, 200, 255, ${tw})`;
       ctx2d.beginPath();
-      ctx2d.arc(st.x * viewW, st.y * viewH, st.r, 0, Math.PI * 2);
+      ctx2d.arc(px, st.y * viewH, st.r, 0, Math.PI * 2);
       ctx2d.fill();
     }
 
-    // Apply tactile escalating vibration shake to the clock stage
-    const shX = needleState.shakeAmp > 0.1 ? (Math.sin(sec * 82) * needleState.shakeAmp) : 0;
-    const shY = needleState.shakeAmp > 0.1 ? (Math.cos(sec * 71) * needleState.shakeAmp * 0.85) : 0;
+    const shX = activeState.shakeAmp > 0.1 ? (Math.sin(sec * 82) * activeState.shakeAmp) : 0;
+    const shY = activeState.shakeAmp > 0.1 ? (Math.cos(sec * 71) * activeState.shakeAmp * 0.85) : 0;
+
+    // Enter camera world transform
+    ctx2d.save();
+    ctx2d.translate(screenCx + shX, screenCy + shY);
+    ctx2d.scale(camZoom, camZoom);
+    ctx2d.translate(-camX, 0);
+
+    // Subtle luminous ley-line energy bridge connecting adjacent magic circles
+    if (N > 1) {
+      for (let i = 0; i < N - 1; i += 1) {
+        const x0 = i * clockSpacing + screenR * 0.98;
+        const x1 = (i + 1) * clockSpacing - screenR * 0.98;
+        ctx2d.save();
+        ctx2d.strokeStyle = 'rgba(192, 132, 252, 0.34)';
+        ctx2d.lineWidth = 2.4;
+        ctx2d.setLineDash([10, 8]);
+        ctx2d.beginPath();
+        ctx2d.moveTo(x0, 0);
+        ctx2d.lineTo(x1, 0);
+        ctx2d.stroke();
+        ctx2d.setLineDash([]);
+        ctx2d.restore();
+      }
+    }
 
     if (dialObj) {
       const drawW = dialObj.dark.width * dialScale;
       const drawH = dialObj.dark.height * dialScale;
-      const dx = screenCx - dialObj.cx * dialScale + shX;
-      const dy = screenCy - dialObj.cy * dialScale + shY;
-      const cxS = screenCx + shX;
-      const cyS = screenCy + shY;
 
-      // 1. Always render dark dormant clock dial in full
-      ctx2d.drawImage(dialObj.dark, dx, dy, drawW, drawH);
+      for (let i = 0; i < N; i += 1) {
+        const cxS = i * clockSpacing;
+        const cyS = 0;
+        const dx = cxS - dialObj.cx * dialScale;
+        const dy = cyS - dialObj.cy * dialScale;
+        const ns = allStates[i];
+        const pl = dicePlans[i];
 
-      // 2. Exact swept-angle sector clip revealing awakened luminous magic circle!
-      if (needleState.litAngle > -Math.PI + 0.01) {
-        ctx2d.save();
-        ctx2d.beginPath();
-        ctx2d.moveTo(cxS, cyS);
-        ctx2d.arc(cxS, cyS, screenR * 1.28, -Math.PI, needleState.litAngle, false);
-        ctx2d.closePath();
-        ctx2d.clip();
+        // 1. Always render dark dormant clock dial in full
+        ctx2d.drawImage(dialObj.dark, dx, dy, drawW, drawH);
 
-        ctx2d.drawImage(dialObj.lit, dx, dy, drawW, drawH);
+        // 2. Exact swept-angle sector clip revealing awakened luminous magic circle!
+        if (ns.litAngle > START_ANGLE + 0.01) {
+          ctx2d.save();
+          ctx2d.beginPath();
+          ctx2d.moveTo(cxS, cyS);
+          ctx2d.arc(cxS, cyS, screenR * 1.28, START_ANGLE, ns.litAngle, false);
+          ctx2d.closePath();
+          ctx2d.clip();
 
-        // Animated counter-rotating inner sacred ring strictly inside the lit swept sector
-        ctx2d.save();
-        ctx2d.translate(cxS, cyS);
-        ctx2d.rotate(-sec * (0.28 + needleState.tierNorm * 0.55));
-        ctx2d.strokeStyle = `rgba(125, 211, 252, ${0.32 + needleState.tierNorm * 0.48})`;
-        ctx2d.lineWidth = 2.0;
-        ctx2d.setLineDash([12, 8]);
-        ctx2d.beginPath();
-        ctx2d.arc(0, 0, screenR * 0.46, 0, Math.PI * 2);
-        ctx2d.stroke();
-        ctx2d.setLineDash([]);
-        ctx2d.restore();
+          ctx2d.drawImage(dialObj.lit, dx, dy, drawW, drawH);
 
-        // Crackling lightning filaments inside swept sector at higher tiers (step >= 4)
-        if (needleState.tierNorm >= 0.55) {
-          ctx2d.strokeStyle = `rgba(224, 242, 254, ${0.42 + 0.35 * Math.sin(sec * 28)})`;
-          ctx2d.lineWidth = 1.6 + needleState.tierNorm * 1.4;
-          const arcSpan = needleState.litAngle - (-Math.PI);
-          for (let ln = 0; ln < 2; ln += 1) {
-            ctx2d.beginPath();
-            for (let k = 0; k <= 8; k += 1) {
-              const frac = k / 8;
-              const a = -Math.PI + arcSpan * frac;
-              const jitter = (k === 0 || k === 8) ? 0 : Math.sin(sec * 42 + k * 7.3 + ln * 13) * (8 + needleState.tierNorm * 10);
-              const rr = screenR * (0.745 - ln * 0.16) + jitter;
-              const px = cxS + Math.cos(a) * rr;
-              const py = cyS + Math.sin(a) * rr;
-              if (k === 0) ctx2d.moveTo(px, py);
-              else ctx2d.lineTo(px, py);
+          // Animated counter-rotating inner sacred ring strictly inside the lit swept sector
+          ctx2d.save();
+          ctx2d.translate(cxS, cyS);
+          ctx2d.rotate(-sec * (0.28 + ns.tierNorm * 0.55));
+          ctx2d.strokeStyle = `rgba(125, 211, 252, ${0.32 + ns.tierNorm * 0.48})`;
+          ctx2d.lineWidth = 2.0;
+          ctx2d.setLineDash([12, 8]);
+          ctx2d.beginPath();
+          ctx2d.arc(0, 0, screenR * 0.46, 0, Math.PI * 2);
+          ctx2d.stroke();
+          ctx2d.setLineDash([]);
+          ctx2d.restore();
+
+          // Crackling lightning filaments inside swept sector at higher tiers (step >= 4)
+          if (ns.tierNorm >= 0.55) {
+            ctx2d.strokeStyle = `rgba(224, 242, 254, ${0.42 + 0.35 * Math.sin(sec * 28)})`;
+            ctx2d.lineWidth = 1.6 + ns.tierNorm * 1.4;
+            const arcSpan = ns.litAngle - START_ANGLE;
+            for (let ln = 0; ln < 2; ln += 1) {
+              ctx2d.beginPath();
+              for (let k = 0; k <= 8; k += 1) {
+                const frac = k / 8;
+                const a = START_ANGLE + arcSpan * frac;
+                const jitter = (k === 0 || k === 8) ? 0 : Math.sin(sec * 42 + k * 7.3 + ln * 13) * (8 + ns.tierNorm * 10);
+                const rr = screenR * (0.745 - ln * 0.16) + jitter;
+                const px = cxS + Math.cos(a) * rr;
+                const py = cyS + Math.sin(a) * rr;
+                if (k === 0) ctx2d.moveTo(px, py);
+                else ctx2d.lineTo(px, py);
+              }
+              ctx2d.stroke();
             }
-            ctx2d.stroke();
           }
+          ctx2d.restore();
+
+          // Razor-sharp luminous dividing beam right along the needle edge
+          ctx2d.save();
+          ctx2d.strokeStyle = 'rgba(253, 230, 138, 0.72)';
+          ctx2d.shadowColor = '#c084fc';
+          ctx2d.shadowBlur = 16;
+          ctx2d.lineWidth = 2.6;
+          ctx2d.beginPath();
+          ctx2d.moveTo(cxS, cyS);
+          ctx2d.lineTo(cxS + Math.cos(ns.angle) * screenR * 0.99, cyS + Math.sin(ns.angle) * screenR * 0.99);
+          ctx2d.stroke();
+          ctx2d.restore();
         }
-        ctx2d.restore();
 
-        // Razor-sharp luminous dividing beam right along the needle edge
-        const beamAngle = needleState.angle;
-        ctx2d.save();
-        ctx2d.strokeStyle = 'rgba(253, 230, 138, 0.72)';
-        ctx2d.shadowColor = '#c084fc';
-        ctx2d.shadowBlur = 16;
-        ctx2d.lineWidth = 2.6;
-        ctx2d.beginPath();
-        ctx2d.moveTo(cxS, cyS);
-        ctx2d.lineTo(cxS + Math.cos(beamAngle) * screenR * 0.99, cyS + Math.sin(beamAngle) * screenR * 0.99);
-        ctx2d.stroke();
-        ctx2d.restore();
-      }
+        // Curved arcane barrier rune flash during fake-advance stall recoil ("탁!")
+        if (ns.stallBurst > 0.02) {
+          const ba = ticks[clamp(pl.targetVal - 1, 0, ticks.length - 1)].angle + 0.088;
+          ctx2d.save();
+          ctx2d.translate(cxS, cyS);
+          ctx2d.strokeStyle = `rgba(125, 211, 252, ${ns.stallBurst})`;
+          ctx2d.shadowColor = '#38bdf8';
+          ctx2d.shadowBlur = 18;
+          ctx2d.lineWidth = 4.2;
+          ctx2d.beginPath();
+          ctx2d.moveTo(Math.cos(ba) * screenR * 0.42, Math.sin(ba) * screenR * 0.42);
+          ctx2d.lineTo(Math.cos(ba) * screenR * 0.96, Math.sin(ba) * screenR * 0.96);
+          ctx2d.stroke();
+          ctx2d.restore();
+        }
 
-      // Draw invisible curved arcane barrier rune flash during fake-advance stall recoil ("탁!")
-      if (needleState.stallBurst > 0.02) {
-        const ba = ticks[clamp(plan.targetVal - 1, 0, ticks.length - 1)].angle + 0.088;
+        // Locked seal marker on this magic circle
+        if (dieLocked[i]) {
+          const tk = ticks[clamp(pl.targetVal - 1, 0, ticks.length - 1)];
+          const mx = cxS + Math.cos(tk.angle) * screenR * 0.745;
+          const my = cyS + Math.sin(tk.angle) * screenR * 0.745;
+          ctx2d.save();
+          ctx2d.strokeStyle = '#fde68a';
+          ctx2d.shadowColor = '#fbbf24';
+          ctx2d.shadowBlur = 14;
+          ctx2d.lineWidth = 2.6;
+          ctx2d.beginPath();
+          ctx2d.arc(mx, my, screenR * 0.044, 0, Math.PI * 2);
+          ctx2d.stroke();
+          ctx2d.restore();
+        }
+
+        // 3. Ornate Arcane Clock Needle ("침")
         ctx2d.save();
         ctx2d.translate(cxS, cyS);
-        ctx2d.strokeStyle = `rgba(125, 211, 252, ${needleState.stallBurst})`;
-        ctx2d.shadowColor = '#38bdf8';
-        ctx2d.shadowBlur = 18;
-        ctx2d.lineWidth = 4.2;
-        ctx2d.beginPath();
-        ctx2d.moveTo(Math.cos(ba) * screenR * 0.42, Math.sin(ba) * screenR * 0.42);
-        ctx2d.lineTo(Math.cos(ba) * screenR * 0.96, Math.sin(ba) * screenR * 0.96);
-        ctx2d.stroke();
-        ctx2d.restore();
-      }
+        ctx2d.rotate(ns.angle);
+        ctx2d.shadowColor = '#c084fc';
+        ctx2d.shadowBlur = 18 + ns.tierNorm * 14;
 
-      // Draw locked previous die seal markers
-      for (const mk of lockedMarks) {
-        const tk = ticks[clamp(mk.val - 1, 0, ticks.length - 1)];
-        const mx = cxS + Math.cos(tk.angle) * screenR * 0.745;
-        const my = cyS + Math.sin(tk.angle) * screenR * 0.745;
-        ctx2d.save();
+        ctx2d.fillStyle = '#2e1065';
         ctx2d.strokeStyle = '#fde68a';
-        ctx2d.shadowColor = '#fbbf24';
-        ctx2d.shadowBlur = 14;
-        ctx2d.lineWidth = 2.6;
+        ctx2d.lineWidth = 2.2;
         ctx2d.beginPath();
-        ctx2d.arc(mx, my, screenR * 0.044, 0, Math.PI * 2);
+        ctx2d.moveTo(-screenR * 0.24, 0);
+        ctx2d.lineTo(-screenR * 0.14, -screenR * 0.038);
+        ctx2d.lineTo(0, 0);
+        ctx2d.lineTo(-screenR * 0.14, screenR * 0.038);
+        ctx2d.closePath();
+        ctx2d.fill();
         ctx2d.stroke();
+
+        const nGrad = ctx2d.createLinearGradient(0, 0, screenR * 0.90, 0);
+        nGrad.addColorStop(0, '#c084fc');
+        nGrad.addColorStop(0.55, '#e0f2fe');
+        nGrad.addColorStop(1, '#fffbeb');
+        ctx2d.fillStyle = nGrad;
+        ctx2d.beginPath();
+        ctx2d.moveTo(0, -screenR * 0.030);
+        ctx2d.lineTo(screenR * 0.72, -screenR * 0.014);
+        ctx2d.lineTo(screenR * 0.92, 0);
+        ctx2d.lineTo(screenR * 0.72, screenR * 0.014);
+        ctx2d.lineTo(0, screenR * 0.030);
+        ctx2d.closePath();
+        ctx2d.fill();
+        ctx2d.strokeStyle = '#fde68a';
+        ctx2d.lineWidth = 1.6;
+        ctx2d.stroke();
+
+        ctx2d.fillStyle = '#fffdf5';
+        ctx2d.beginPath();
+        ctx2d.arc(0, 0, screenR * 0.038, 0, Math.PI * 2);
+        ctx2d.fill();
         ctx2d.restore();
       }
-
-      // 3. Ornate Arcane Clock Needle ("침")
-      ctx2d.save();
-      ctx2d.translate(cxS, cyS);
-      ctx2d.rotate(needleState.angle);
-      ctx2d.shadowColor = '#c084fc';
-      ctx2d.shadowBlur = 18 + needleState.tierNorm * 14;
-
-      // Tail counterweight
-      ctx2d.fillStyle = '#2e1065';
-      ctx2d.strokeStyle = '#fde68a';
-      ctx2d.lineWidth = 2.2;
-      ctx2d.beginPath();
-      ctx2d.moveTo(-screenR * 0.24, 0);
-      ctx2d.lineTo(-screenR * 0.14, -screenR * 0.038);
-      ctx2d.lineTo(0, 0);
-      ctx2d.lineTo(-screenR * 0.14, screenR * 0.038);
-      ctx2d.closePath();
-      ctx2d.fill();
-      ctx2d.stroke();
-
-      // Tapered luminous spear blade pointing along +X
-      const nGrad = ctx2d.createLinearGradient(0, 0, screenR * 0.90, 0);
-      nGrad.addColorStop(0, '#c084fc');
-      nGrad.addColorStop(0.55, '#e0f2fe');
-      nGrad.addColorStop(1, '#fffbeb');
-      ctx2d.fillStyle = nGrad;
-      ctx2d.beginPath();
-      ctx2d.moveTo(0, -screenR * 0.030);
-      ctx2d.lineTo(screenR * 0.72, -screenR * 0.014);
-      ctx2d.lineTo(screenR * 0.92, 0);
-      ctx2d.lineTo(screenR * 0.72, screenR * 0.014);
-      ctx2d.lineTo(0, screenR * 0.030);
-      ctx2d.closePath();
-      ctx2d.fill();
-      ctx2d.strokeStyle = '#fde68a';
-      ctx2d.lineWidth = 1.6;
-      ctx2d.stroke();
-
-      // Center jeweled pivot gem
-      ctx2d.fillStyle = '#fffdf5';
-      ctx2d.beginPath();
-      ctx2d.arc(0, 0, screenR * 0.038, 0, Math.PI * 2);
-      ctx2d.fill();
-      ctx2d.restore();
     }
 
-    // Expanding magic-circle shockwave rings
+    // Expanding magic-circle shockwave rings (in world space)
     for (let ri = shockRings.length - 1; ri >= 0; ri -= 1) {
       const sr = shockRings[ri];
       sr.age += dtSec;
@@ -936,7 +1001,7 @@ export function playArcaneClockWisCutscene(opts = {}) {
       ctx2d.restore();
     }
 
-    // Starlight / barrier sparks
+    // Starlight / barrier sparks (in world space)
     for (let pi = particles.length - 1; pi >= 0; pi -= 1) {
       const pt = particles[pi];
       pt.age += dtSec;
@@ -954,6 +1019,8 @@ export function playArcaneClockWisCutscene(opts = {}) {
       ctx2d.fill();
       ctx2d.restore();
     }
+
+    ctx2d.restore(); // Exit camera world transform
 
     rafId = requestAnimationFrame(renderFrame);
   };
