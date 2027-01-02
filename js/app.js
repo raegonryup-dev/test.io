@@ -1,15 +1,15 @@
 // Main Application Controller for Web TRPG VTT Platform (Dungeon World + D&D Extensible)
 import { loadRuleset, applyCustomJsonOverride, rebuildRulesetIndexes, formatSigned, dwStatModifier, parsePiercingFromTags, STAT_KEYS } from './rulesLoader.js';
 import { parseCommand, rollExpression, formatRollBreakdown } from './diceEngine.js';
-import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt10';
-import { renderCharacterSheet, createDefaultCharacter } from './sheetManager.js?v=vtt10';
-import { renderMonsterTracker, calculateArmorDamage } from './monsterTracker.js?v=vtt10';
+import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt11';
+import { renderCharacterSheet, createDefaultCharacter } from './sheetManager.js?v=vtt11';
+import { renderMonsterTracker, calculateArmorDamage } from './monsterTracker.js?v=vtt11';
 import { buildSessionMarkdown, buildSessionText, downloadTextFile } from './exporter.js';
-import { createFirebaseAdapter } from './realtimeFirebase.js?v=vtt10';
-import { createP2PAdapter } from './realtimeP2P.js?v=vtt10';
-import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound, playPingSound } from './soundFx.js?v=vtt10';
-import { enqueueImpactRoll } from './impactOverlay.js?v=vtt10';
-import { resolveRollTheme, getRollTheme } from './rollThemes.js?v=vtt10';
+import { createFirebaseAdapter } from './realtimeFirebase.js?v=vtt11';
+import { createP2PAdapter } from './realtimeP2P.js?v=vtt11';
+import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound, playPingSound } from './soundFx.js?v=vtt11';
+import { enqueueImpactRoll } from './impactOverlay.js?v=vtt11';
+import { resolveRollTheme, getRollTheme } from './rollThemes.js?v=vtt11';
 
 const THEME_KEY = 'vtt_theme_v1';
 const NICK_KEY = 'vtt_nick_v1';
@@ -514,12 +514,25 @@ document.getElementById('soundToggleBtn')?.addEventListener('click', () => {
   showToast(next ? '효과음이 켜졌습니다.' : '효과음이 꺼졌습니다.');
 });
 
+function getImpactMode() {
+  const raw = roomState.session?.impactMode;
+  if (raw === 'strong') return 'strong';
+  if (raw === 'on' || raw === true) return 'on';
+  return 'off';
+}
+
 document.getElementById('impactModeBtn')?.addEventListener('click', async () => {
   if (!roomState.isGm) return;
-  const next = !Boolean(roomState.session?.impactMode);
+  const cur = getImpactMode();
+  const next = cur === 'off' ? 'on' : (cur === 'on' ? 'strong' : 'off');
+  const labels = {
+    off: '임팩트 OFF',
+    on: '⚡ 임팩트 ON (시네마틱 2D 연출)',
+    strong: '🎬 강 임팩트 ON (3D 주사위 영화 컷씬)',
+  };
   try {
     await adapter.setImpactMode?.(next);
-    showToast(next ? '임팩트 모드 ON (모든 참가자 시네마틱 연출)' : '임팩트 모드 OFF');
+    showToast(labels[next]);
   } catch (err) {
     showToast(`임팩트 모드 전환 실패: ${err.message}`);
   }
@@ -1482,9 +1495,10 @@ function renderSessionInfo() {
 
   const impactBtn = document.getElementById('impactModeBtn');
   if (impactBtn) {
-    const on = Boolean(s.impactMode);
-    impactBtn.textContent = on ? '⚡ 임팩트 ON' : '임팩트 OFF';
-    impactBtn.classList.toggle('btn-impact-on', on);
+    const mode = getImpactMode();
+    impactBtn.textContent = mode === 'strong' ? '🎬 강 임팩트' : (mode === 'on' ? '⚡ 임팩트 ON' : '임팩트 OFF');
+    impactBtn.classList.toggle('btn-impact-on', mode === 'on');
+    impactBtn.classList.toggle('btn-impact-strong', mode === 'strong');
   }
 
   document.getElementById('mobInfoTitle').textContent = s.title || s.code;
@@ -1544,7 +1558,7 @@ function processIncomingMessageEffects(messages = []) {
     }
     return;
   }
-  const impactOn = Boolean(roomState.session?.impactMode);
+  const impactMode = getImpactMode();
   for (const m of messages) {
     if (!m.id || seenMessageIds.has(m.id)) continue;
     seenMessageIds.add(m.id);
@@ -1569,8 +1583,9 @@ function processIncomingMessageEffects(messages = []) {
       showEphemeralRollInChat(m);
       const actor = resolveRollActor(m);
       const theme = resolveRollTheme(m, actor);
-      if (impactOn) {
+      if (impactMode !== 'off') {
         enqueueImpactRoll(m, actor, {
+          mode: impactMode,
           onComplete({ tokenId, isCrit, isCombat, isMonster, themeKey }) {
             if (!tokenId) return;
             const tk = themeKey || theme.key;

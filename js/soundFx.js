@@ -1,7 +1,7 @@
 // Web Audio API synthesizer for TRPG VTT dice, sharp combat hits, stat-specific checks
 // (STR/DEX/CON/INT/WIS/CHA/MONSTER), critical cut-in slashes, and token convergence sounds.
 
-import { resolveRollTheme } from './rollThemes.js?v=vtt10';
+import { resolveRollTheme } from './rollThemes.js?v=vtt11';
 
 const SOUND_KEY = 'vtt_sound_enabled_v1';
 
@@ -562,3 +562,56 @@ export function playPingSound() {
   playTone(880, 0, 0.14, 'sine', 0.10, 1174.66);
   playTone(1318.5, 0.08, 0.24, 'sine', 0.07, 1318.5);
 }
+
+/** Cinematic letterbox intro whoosh + stat-colored harmonic shimmer */
+export function playCinemaIntroWhoosh(themeKey = 'DEFAULT') {
+  if (!enabled) return;
+  const tk = normKey(themeKey);
+  playTone(62, 0, 0.45, 'sine', 0.18, 96);
+  playBladeSweep(0, 0.42, 0.11, 380, 1400, 520);
+  if (tk === 'WIS') {
+    playTone(528, 0.06, 0.42, 'sine', 0.065, 528);
+  } else if (tk === 'INT') {
+    playTone(880, 0.06, 0.38, 'sine', 0.06, 1318.5);
+  } else if (tk === 'CON') {
+    playTone(185, 0.04, 0.42, 'triangle', 0.09, 130.81);
+  } else if (tk === 'CHA') {
+    playTone(659.25, 0.04, 0.26, 'triangle', 0.07);
+    playTone(987.77, 0.10, 0.30, 'triangle', 0.06);
+  } else if (tk === 'STR' || tk === 'DEX' || tk === 'MONSTER') {
+    playBladeSweep(0.05, 0.28, 0.09, 1400, tk === 'DEX' ? 8400 : 5400, 1800);
+  }
+}
+
+/** Realistic tactile die-on-table impact sound scaled by bounce intensity */
+export function playCinemaDieBounce(intensity = 1, themeKey = 'DEFAULT') {
+  if (!enabled) return;
+  const tk = normKey(themeKey);
+  const g = Math.max(0.25, Math.min(1.1, Number(intensity) || 1));
+  playNoiseBurst(0, 0.026, 0.12 * g, 1800 + Math.random() * 1600, 'bandpass', 1.8);
+  playTone(280 + Math.random() * 90, 0, 0.055, 'triangle', 0.16 * g, 95);
+  playNoiseBurst(0.002, 0.014, 0.11 * g, 5200, 'highpass', 1.2);
+  if (tk === 'STR' || tk === 'CON' || tk === 'MONSTER') {
+    playTone(115, 0, 0.07, 'sine', 0.12 * g, 48);
+  }
+}
+
+/** Bullet-time slow-motion tension riser before winning face settles */
+export function playCinemaSlowMoSwell(themeKey = 'DEFAULT') {
+  if (!enabled) return;
+  const tk = normKey(themeKey);
+  playTone(55, 0, 0.55, 'sine', 0.13, 82);
+  const pairMap = {
+    STR: [196, 392],
+    DEX: [440, 880],
+    CON: [146.83, 293.66],
+    INT: [523.25, 1046.5],
+    WIS: [396, 528],
+    CHA: [523.25, 783.99],
+    MONSTER: [110, 164.81],
+    DEFAULT: [329.63, 493.88],
+  };
+  const [f0, f1] = pairMap[tk] || pairMap.DEFAULT;
+  playTone(f0, 0.05, 0.50, 'sine', 0.055, f1);
+}
+

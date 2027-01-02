@@ -4,8 +4,9 @@
 // - Sharp manga-style Critical Cut-in tailored to each stat
 // - Invokes onComplete({ tokenId, isCrit, isCombat, isMonster, outcomeTier, themeKey })
 
-import { playDiceRollStart, playDieStop, playOutcomeSound } from './soundFx.js?v=vtt10';
-import { resolveRollTheme } from './rollThemes.js?v=vtt10';
+import { playDiceRollStart, playDieStop, playOutcomeSound } from './soundFx.js?v=vtt11';
+import { resolveRollTheme } from './rollThemes.js?v=vtt11';
+import { playCinematicDice3D } from './cinematicDice3D.js?v=vtt11';
 
 function esc(str) {
   return String(str ?? '').replace(/[&<>"']/g, (c) => ({
@@ -122,7 +123,13 @@ let activeRun = null;
 
 function clearActiveRun() {
   if (!activeRun) return;
-  for (const t of activeRun.timers) clearTimeout(t);
+  if (typeof activeRun.cancel === 'function') {
+    const fn = activeRun.cancel;
+    activeRun = null;
+    fn();
+    return;
+  }
+  for (const t of (activeRun.timers || [])) clearTimeout(t);
   activeRun.el?.remove();
   activeRun = null;
 }
@@ -171,6 +178,43 @@ function playNext() {
   const badgeText = theme.key !== 'DEFAULT'
     ? theme.badge
     : (isMonster ? 'MONSTER' : (isCombat ? 'COMBAT' : (msg.senderRole === 'gm' ? 'GM' : 'CHECK')));
+
+  let tokenFired = false;
+  const fireTokenCallback = () => {
+    if (tokenFired) return;
+    tokenFired = true;
+    callbacks.onComplete?.({ tokenId, isCrit, isCombat, isMonster, outcomeTier, themeKey: theme.key });
+  };
+
+  // Strong Impact Mode: WebGL 3D realistic dice movie cutscene (falls back to 2D if WebGL unavailable)
+  if (callbacks.mode === 'strong') {
+    const dm = String(p.expression || '').match(/(\d*)d(\d+)/i);
+    const sides = dm ? Number(dm[2]) : 6;
+    const handle = playCinematicDice3D({
+      msg,
+      actorInfo,
+      parsed,
+      diceList,
+      sides,
+      theme,
+      isCrit,
+      isCombat,
+      isMonster,
+      outcomeTier,
+      outcomeLabel,
+      title,
+      badgeText,
+      onFireToken: fireTokenCallback,
+      onDone: () => {
+        activeRun = null;
+        if (queue.length > 0) playNext();
+      },
+    });
+    if (handle) {
+      activeRun = handle;
+      return;
+    }
+  }
 
   const overlay = document.createElement('div');
   overlay.className = [
@@ -243,14 +287,7 @@ function playNext() {
   document.body.appendChild(overlay);
   const timers = [];
   let finished = false;
-  let tokenFired = false;
   activeRun = { el: overlay, timers };
-
-  const fireTokenCallback = () => {
-    if (tokenFired) return;
-    tokenFired = true;
-    callbacks.onComplete?.({ tokenId, isCrit, isCombat, isMonster, outcomeTier, themeKey: theme.key });
-  };
 
   const finish = () => {
     if (finished) return;

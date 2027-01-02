@@ -303,7 +303,7 @@ service cloud.firestore {
         && data.isOpen is bool
         && data.archived is bool
         && isSafeDocId(data.activeMapId)
-        && (!('impactMode' in data) || data.impactMode is bool)
+        && (!('impactMode' in data) || data.impactMode is bool || data.impactMode in ['off', 'on', 'strong'])
         && (!('mapLinksJson' in data) || (data.mapLinksJson is string && data.mapLinksJson.size() <= 20000))
         && (!('scenesJson' in data) || (data.scenesJson is string && data.scenesJson.size() <= 120000))
         && (!('npcsJson' in data) || (data.npcsJson is string && data.npcsJson.size() <= 80000))

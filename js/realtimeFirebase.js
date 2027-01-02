@@ -700,12 +700,13 @@ export function createFirebaseAdapter() {
     }
   }
 
-  async function setImpactMode(enabled) {
+  async function setImpactMode(mode) {
     if (!currentSessionId || !localState.isGm) return;
     const path = `sessions/${currentSessionId}`;
+    const safeMode = mode === 'strong' ? 'strong' : (mode === 'on' || mode === true ? 'on' : 'off');
     try {
       await updateDoc(doc(db, 'sessions', currentSessionId), {
-        impactMode: Boolean(enabled),
+        impactMode: safeMode,
         updatedAt: serverTimestamp(),
       });
     } catch (err) {

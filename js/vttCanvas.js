@@ -1,5 +1,5 @@
 // Interactive HTML5 VTT Canvas (Pan, Zoom, Pinch-to-Zoom, Grid, Permission-Checked Token Drag)
-import { getRollTheme } from './rollThemes.js?v=vtt10';
+import { getRollTheme } from './rollThemes.js?v=vtt11';
 
 const KIND_COLORS = {
   pc: '#3b82f6',

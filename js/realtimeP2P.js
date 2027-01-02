@@ -201,7 +201,8 @@ export function createP2PAdapter() {
     }
 
     if (kind === 'setImpactMode' && actorIsGm) {
-      docState.session.impactMode = Boolean(payload.enabled);
+      const raw = payload.mode ?? payload.enabled;
+      docState.session.impactMode = raw === 'strong' ? 'strong' : (raw === 'on' || raw === true ? 'on' : 'off');
       commitHostMutation();
       return;
     }
@@ -586,7 +587,7 @@ export function createP2PAdapter() {
     setScenes: async (scenes) => dispatch('setScenes', { scenes: Array.isArray(scenes) ? scenes : [] }),
     setNpcs: async (npcs) => dispatch('setNpcs', { npcs: Array.isArray(npcs) ? npcs : [] }),
     setBattleTemplates: async (templates) => dispatch('setBattleTemplates', { templates: Array.isArray(templates) ? templates : [] }),
-    setImpactMode: async (enabled) => dispatch('setImpactMode', { enabled: Boolean(enabled) }),
+    setImpactMode: async (mode) => dispatch('setImpactMode', { mode }),
     deleteMap: async (mapId) => dispatch('deleteMap', { mapId }),
     upsertToken: async (t) => dispatch('upsertToken', t),
     moveToken: async (tokenId, x, y) => dispatch('moveToken', { tokenId, x, y }),
