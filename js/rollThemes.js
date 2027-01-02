@@ -133,7 +133,7 @@ export const ROLL_THEMES = {
 };
 
 const STAT_MATCHERS = [
-  ['STR', /(^|[^A-Z])STR([^A-Z]|$)|근력|힘\s*판정|\b힘\b|접근전|hack\s*&\s*slash|강타|파괴/i],
+  ['STR', /(^|[^A-Z])STR([^A-Z]|$)|근력|힘\s*판정|(^|\s)힘(\s|$)|접근전|hack\s*&\s*slash|강타|파괴/i],
   ['DEX', /(^|[^A-Z])DEX([^A-Z]|$)|민첩|사격|volley|암습|backstab|회피|은신/i],
   ['CON', /(^|[^A-Z])CON([^A-Z]|$)|체력|건강|인내|방어|defend|버티기/i],
   ['INT', /(^|[^A-Z])INT([^A-Z]|$)|지능|지식|spout\s*lore|주문|마법|시전|학식/i],

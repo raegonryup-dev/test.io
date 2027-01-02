@@ -1,8 +1,8 @@
-// Self-contained zero-dependency WebGL 3D Arcane-Inspired Pantheon Dice Cutscene Engine
-// - Monumental Gothic Pantheon Hall of 6 sculpted TRPG class statues + volumetric god-rays + Rose Oculus
+// Self-contained zero-dependency WebGL 3D & Canvas 2D Strong Impact Cutscene Router
+// - Default: Vast Minimalist Simulation Map (very far, high parabolic throw, far side shot -> impact close-up)
+// - STR: Dedicated 3D Forge Weapon-Enhancement Cutscene (uniform-number die + screen-covering giant hammer)
+// - WIS: Dedicated HiDPI 2D Arcane Magic-Circle Clock (swept-angle reveal, 1..6 left-to-right, 1500ms tick + stall recoil)
 // - Exact Power-of-Two (POT) procedural texture atlases so WebGL 1 mipmaps NEVER sample black
-// - Long sweeping parabolic 3D rigid-body physics with k-fold face symmetry & airborne Y-spin ramp
-// - Slow-motion 10s+ alternating multi-camera choreography with extreme first-impact shockwave close-up
 // - Pure math/mesh/physics exports are Node-safe (no DOM access at module top-level)
 
 import {
@@ -12,15 +12,9 @@ import {
   playCinemaGroundShockwave,
   playDieStop,
   playOutcomeSound,
-} from './soundFx.js?v=vtt13';
-import {
-  buildPantheonStatues,
-  buildCathedralArchitecture,
-  buildLightShafts,
-  buildShockwaveMesh,
-  createMarbleFloorCanvas,
-  createPantheonBackdropCanvas,
-} from './pantheonScene3D.js?v=vtt13';
+} from './soundFx.js?v=vtt14';
+import { playForgeStrCutscene } from './cinemaForge3D.js?v=vtt14';
+import { playArcaneClockWisCutscene } from './cinemaClockWis.js?v=vtt14';
 
 // ============================================================================
 // PURE 3D MATH & QUATERNION HELPERS (EXPORTED FOR UNIT VERIFICATION)
@@ -552,30 +546,30 @@ function wrapPi(ang) {
 function runSinglePhysicsAttempt(mesh, hull, seed, targetYawOffset, sideSign = -1) {
   const rng = makeRng(seed);
   const dt = 1 / 120;
-  const maxSteps = 540; // up to 4.5s simulated physics
-  const gravity = -12.2;
+  const maxSteps = 720; // up to 6.0s simulated physics for towering long parabola
+  const gravity = -13.5;
   const invM = 1.0;
   const invI = 1.45;
   const restitution = 0.42;
   const friction = 0.50;
   const sgn = sideSign >= 0 ? 1 : -1;
 
-  // Long soaring parabolic launch down the statue corridor (z ≈ -14.6 -> safely clear of -23.5 back wall)
+  // Very far, very high parabolic launch across the vast minimalist simulation plain
   let pos = [
-    sgn * (3.2 + rng() * 0.9),
-    4.6 + rng() * 0.7,
-    -14.6 + (rng() - 0.5) * 0.8,
+    sgn * (1.8 + rng() * 1.6),
+    3.6 + rng() * 1.0,
+    -68.0 + (rng() - 0.5) * 6.0,
   ];
   let vel = [
-    -sgn * (1.75 + rng() * 0.55),
-    6.3 + rng() * 0.6,
-    7.8 + rng() * 0.8,
+    -sgn * (0.45 + rng() * 0.45),
+    20.2 + rng() * 2.4,
+    21.8 + rng() * 2.6,
   ];
   let quat = quatFromAxisAngle([rng() - 0.5, rng() - 0.5, rng() - 0.5], rng() * Math.PI * 2);
   let angVel = [
-    (rng() < 0.5 ? -1 : 1) * (4.5 + rng() * 3.0),
-    (rng() < 0.5 ? -1 : 1) * (3.6 + rng() * 2.6),
     (rng() < 0.5 ? -1 : 1) * (4.2 + rng() * 2.8),
+    (rng() < 0.5 ? -1 : 1) * (3.2 + rng() * 2.4),
+    (rng() < 0.5 ? -1 : 1) * (4.0 + rng() * 2.6),
   ];
 
   const frames = [];
@@ -746,14 +740,19 @@ export function simulateDiePhysics(mesh, targetValue = 1, seed = 42, opts = {}) 
     const startP = cand.frames[0].pos;
     const shiftStartX = startP[0] - endP[0];
     const shiftStartZ = startP[2] - endP[2];
-    const okCorridor = Math.abs(shiftStartX) <= 4.6 && shiftStartZ <= -10.5 && shiftStartZ >= -20.2;
+    let peakY = 0;
+    for (let fi = 0; fi < cand.frames.length; fi += 4) {
+      if (cand.frames[fi].pos[1] > peakY) peakY = cand.frames[fi].pos[1];
+    }
+    const okCorridor = Math.abs(shiftStartX) <= 8.5 && shiftStartZ <= -42.0 && shiftStartZ >= -92.0 && peakY >= 15.0;
     const okSettled = cand.bestDot > 0.96 && cand.impacts.length >= 1;
     if (okSettled && okCorridor) {
       attempt = cand;
       break;
     }
-    const zPen = Math.max(0, -20.2 - shiftStartZ) + Math.max(0, shiftStartZ + 10.5);
-    const score = (okSettled ? 10 : cand.bestDot * 4) + (okCorridor ? 5 : 0) + (cand.impacts.length > 0 ? 3 : 0) - Math.max(0, Math.abs(shiftStartX) - 4.6) - zPen;
+    const zPen = Math.max(0, -92.0 - shiftStartZ) + Math.max(0, shiftStartZ + 42.0);
+    const yPen = Math.max(0, 15.0 - peakY);
+    const score = (okSettled ? 10 : cand.bestDot * 4) + (okCorridor ? 5 : 0) + (cand.impacts.length > 0 ? 3 : 0) - Math.max(0, Math.abs(shiftStartX) - 8.5) - zPen - yPen;
     if (score > bestScore) {
       bestScore = score;
       attempt = cand;
@@ -1037,20 +1036,123 @@ function createDieAtlasCanvas(mesh, theme, customOverrideValue = null) {
   return canvas;
 }
 
+
 // ============================================================================
-// SINGLETON WEBGL RENDERER (GOTHIC PANTHEON HALL, 6 STATUES, GOD-RAYS, DICE)
+// INLINED PROCEDURAL MESHES (SHOCKWAVE COLLAR + SKY DOME)
+// ============================================================================
+export function buildShockwaveMesh(segs = 48, rings = 4) {
+  const pos = [];
+  const uv = [];
+  const idx = [];
+  for (let r = 0; r <= rings; r += 1) {
+    const v = r / rings;
+    const rad = 0.72 + v * 0.44;
+    const y = Math.sin(v * Math.PI) * 0.44;
+    for (let s = 0; s <= segs; s += 1) {
+      const u = s / segs;
+      const a = u * Math.PI * 2;
+      pos.push(Math.cos(a) * rad, y, Math.sin(a) * rad);
+      uv.push(u, v);
+    }
+  }
+  const stride = segs + 1;
+  for (let r = 0; r < rings; r += 1) {
+    for (let s = 0; s < segs; s += 1) {
+      const a = r * stride + s;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+  return {
+    positions: new Float32Array(pos),
+    uvs: new Float32Array(uv),
+    indices: new Uint16Array(idx),
+    vertexCount: pos.length / 3,
+    indexCount: idx.length,
+    count: idx.length,
+  };
+}
+
+function buildSkyDomeMesh(radius = 240, latSegs = 20, lonSegs = 32) {
+  const pos = [];
+  const idx = [];
+  for (let lat = 0; lat <= latSegs; lat += 1) {
+    const v = lat / latSegs;
+    const theta = v * Math.PI * 0.54; // slight skirt below horizon
+    const sinT = Math.sin(theta);
+    const cosT = Math.cos(theta);
+    for (let lon = 0; lon <= lonSegs; lon += 1) {
+      const u = lon / lonSegs;
+      const phi = u * Math.PI * 2;
+      pos.push(Math.cos(phi) * sinT * radius, cosT * radius - 8.0, Math.sin(phi) * sinT * radius);
+    }
+  }
+  const stride = lonSegs + 1;
+  for (let lat = 0; lat < latSegs; lat += 1) {
+    for (let lon = 0; lon < lonSegs; lon += 1) {
+      const a = lat * stride + lon;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      idx.push(a, b, d, a, d, c);
+    }
+  }
+  return {
+    positions: new Float32Array(pos),
+    indices: new Uint16Array(idx),
+    count: idx.length,
+  };
+}
+
+// ============================================================================
+// SINGLETON WEBGL RENDERER (VAST MINIMALIST SIMULATION MAP + SHARED DIE/PT)
 // ============================================================================
 let sharedGL = null;
-const FOG_COL = [0.032, 0.038, 0.062]; // Deep smoky cathedral twilight
+const FOG_COL = [0.075, 0.115, 0.185]; // Clean luminous twilight horizon haze
 
 // Disable unused vertex attribute indices so WebGL 1 never throws GL_INVALID_OPERATION
-function useAttribLayout(gl, activeList) {
+export function useAttribLayout(gl, activeList) {
   const active = new Set(activeList.filter((i) => typeof i === 'number' && i >= 0));
   for (let i = 0; i < 6; i += 1) {
     if (active.has(i)) gl.enableVertexAttribArray(i);
     else gl.disableVertexAttribArray(i);
   }
 }
+
+const SKY_VS = `
+  attribute vec3 aPos;
+  uniform mat4 uVP;
+  uniform vec3 uCamPos;
+  varying vec3 vDir;
+  void main() {
+    vec3 wp = aPos + vec3(uCamPos.x, 0.0, uCamPos.z);
+    vDir = normalize(aPos);
+    gl_Position = uVP * vec4(wp, 1.0);
+  }
+`;
+
+const SKY_FS = `
+  precision mediump float;
+  uniform vec3 uHorizonCol;
+  uniform vec3 uAccent;
+  varying vec3 vDir;
+  void main() {
+    float h = clamp(vDir.y, 0.0, 1.0);
+    vec3 zenith = vec3(0.018, 0.030, 0.068);
+    vec3 midSky = vec3(0.048, 0.078, 0.145);
+    vec3 col = mix(uHorizonCol, midSky, smoothstep(0.0, 0.24, h));
+    col = mix(col, zenith, smoothstep(0.18, 0.85, h));
+
+    // Subtle horizon glow band + distant theme-tinted flare behind -Z launch zone
+    float band = smoothstep(0.0, 0.055, h) * exp(-pow((h - 0.055) * 7.2, 2.0));
+    float backFlare = pow(max(dot(normalize(vec3(vDir.x, max(vDir.y, 0.0), vDir.z)), normalize(vec3(0.0, 0.08, -1.0))), 0.0), 6.0);
+    col += mix(vec3(0.45, 0.62, 0.88), uAccent, 0.42) * band * (0.28 + backFlare * 0.46);
+
+    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  }
+`;
 
 const DIE_VS = `
   attribute vec3 aPos;
@@ -1087,144 +1189,42 @@ const DIE_FS = `
     vec3 V = normalize(uCamPos - vWorldPos);
     vec3 texCol = texture2D(uTex, vUv).rgb;
 
-    // Monumental Rose Oculus backlight (warm gold) vs cool cathedral flank fill
-    vec3 backDir = normalize(vec3(0.0, 0.42, -0.92));
-    vec3 keyDir = normalize(vec3(0.42, 0.88, 0.52));
-    vec3 coolDir = normalize(vec3(-0.78, 0.35, 0.48));
-    vec3 topFillDir = normalize(vec3(-0.10, 0.99, 0.12));
+    vec3 backDir = normalize(vec3(0.0, 0.36, -0.94));
+    vec3 keyDir = normalize(vec3(0.46, 0.86, 0.44));
+    vec3 sideDir = normalize(vec3(-0.78, 0.38, 0.48));
+    vec3 topFillDir = normalize(vec3(-0.08, 0.99, 0.10));
 
     float luma = dot(texCol, vec3(0.299, 0.587, 0.114));
-    float specMask = mix(1.0, 0.18, smoothstep(0.48, 0.88, luma));
-    float rimMask = mix(1.0, 0.32, smoothstep(0.50, 0.90, luma));
-    float flicker = 0.96 + 0.04 * sin(uTime * 3.1);
+    float specMask = mix(1.0, 0.22, smoothstep(0.48, 0.88, luma));
+    float rimMask = mix(1.0, 0.36, smoothstep(0.50, 0.90, luma));
+    float shimmer = 0.96 + 0.04 * sin(uTime * 3.1);
 
     float diffBack = max(dot(N, backDir), 0.0);
-    float diffKey = max(dot(N, keyDir), 0.0) * flicker;
-    float diffCool = max(dot(N, coolDir), 0.0) * 0.28;
-    float diffTop = max(dot(N, topFillDir), 0.0) * 0.24;
-    float bounce = max(-N.y, 0.0) * 0.16;
+    float diffKey = max(dot(N, keyDir), 0.0) * shimmer;
+    float diffSide = max(dot(N, sideDir), 0.0) * 0.32;
+    float diffTop = max(dot(N, topFillDir), 0.0) * 0.26;
+    float bounce = max(-N.y, 0.0) * 0.22;
 
     vec3 Hkey = normalize(keyDir + V);
-    float specKey = pow(max(dot(N, Hkey), 0.0), 56.0) * 0.54 * specMask;
+    float specKey = pow(max(dot(N, Hkey), 0.0), 52.0) * 0.58 * specMask;
     vec3 Hback = normalize(backDir + V);
-    float specBack = pow(max(dot(N, Hback), 0.0), 22.0) * 0.68 * specMask;
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.4) * rimMask;
-    // Extra backlit rim boost when die crosses between camera and Rose Oculus
-    float backlitAlign = clamp(dot(-V, backDir) * 0.5 + 0.5, 0.0, 1.0);
-    float rimBoost = 0.68 + backlitAlign * 0.62;
+    float specBack = pow(max(dot(N, Hback), 0.0), 20.0) * 0.65 * specMask;
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.2) * rimMask;
 
-    vec3 warmBackCol = mix(vec3(1.0, 0.78, 0.36), uRimColor, 0.30);
-    vec3 coolCol = vec3(0.32, 0.48, 0.78);
-    vec3 lit = texCol * (0.34 + diffKey * 0.68 + diffTop + bounce)
-      + texCol * coolCol * diffCool
-      + warmBackCol * (diffBack * 0.26 * rimMask + fresnel * 0.85 * rimBoost + specBack * 0.62)
-      + coolCol * fresnel * 0.22 * (1.0 - backlitAlign * 0.6)
-      + vec3(1.0, 0.96, 0.86) * specKey;
+    vec3 warmRim = mix(vec3(0.95, 0.90, 0.82), uRimColor, 0.55);
+    vec3 coolFill = vec3(0.42, 0.60, 0.92);
+    vec3 lit = texCol * (0.42 + diffKey * 0.72 + diffTop + bounce)
+      + texCol * coolFill * diffSide
+      + warmRim * (diffBack * 0.28 * rimMask + fresnel * 0.95 + specBack * 0.55)
+      + vec3(1.0, 0.97, 0.90) * specKey;
 
-    lit += (warmBackCol * 0.42 + vec3(0.28)) * uFlash;
+    lit += (warmRim * 0.45 + vec3(0.28)) * uFlash;
     lit *= uDim;
 
+    // Keep distant soaring die crisp & unmistakable even from 50+ units away!
     float dist = length(uCamPos - vWorldPos);
-    float fog = 1.0 - exp(-pow(dist * 0.022, 1.65));
-    lit = mix(lit, uFogColor, clamp(fog, 0.0, 0.52));
-
-    gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
-  }
-`;
-
-// Arcane Chiaroscuro Sculpted Marble / Antique Bronze / Crystal / Granite Shader
-const STATUE_VS = `
-  attribute vec3 aPos;
-  attribute vec3 aNorm;
-  attribute float aAo;
-  attribute float aMat;
-  uniform mat4 uModel;
-  uniform mat4 uVP;
-  varying vec3 vWorldPos;
-  varying vec3 vWorldNorm;
-  varying float vAo;
-  varying float vMat;
-  void main() {
-    vec4 wp = uModel * vec4(aPos, 1.0);
-    vWorldPos = wp.xyz;
-    vWorldNorm = normalize(mat3(uModel) * aNorm);
-    vAo = aAo;
-    vMat = aMat;
-    gl_Position = uVP * wp;
-  }
-`;
-
-const STATUE_FS = `
-  precision mediump float;
-  uniform vec3 uCamPos;
-  uniform vec3 uAccent;
-  uniform vec3 uFogColor;
-  uniform float uTime;
-  varying vec3 vWorldPos;
-  varying vec3 vWorldNorm;
-  varying float vAo;
-  varying float vMat;
-  void main() {
-    vec3 N = normalize(vWorldNorm);
-    vec3 V = normalize(uCamPos - vWorldPos);
-    vec3 p = vWorldPos;
-
-    // Procedural 3D triplanar marble veining + high-frequency weathered carved stone micro-grain
-    float v1 = sin(p.x * 2.4 + sin(p.y * 1.7 + p.z * 2.1) * 1.8);
-    float v2 = sin(p.z * 3.1 - sin(p.y * 2.5 + p.x * 1.4) * 1.3);
-    float vein = smoothstep(0.52, 0.98, abs(v1 * 0.65 + v2 * 0.35));
-    float grain = sin(p.x * 11.0) * sin(p.y * 9.5) * sin(p.z * 10.5);
-    float stoneRough = 0.90 + grain * 0.10;
-
-    // Material classification: 0=marble, 1=antique bronze, 2=arcane crystal, 3=granite arch
-    float isBronze = smoothstep(0.5, 1.0, vMat) * (1.0 - smoothstep(1.1, 1.6, vMat));
-    float isCrystal = smoothstep(1.5, 2.0, vMat) * (1.0 - smoothstep(2.1, 2.6, vMat));
-    float isGranite = smoothstep(2.5, 3.0, vMat);
-
-    vec3 marbleCol = mix(vec3(0.15, 0.16, 0.21), vec3(0.34, 0.32, 0.30), vein * 0.62) * stoneRough;
-    vec3 bronzeCol = mix(vec3(0.46, 0.33, 0.13), vec3(0.84, 0.64, 0.28), 0.32 + 0.32 * sin(p.y * 4.5 + p.x * 3.2)) * (0.94 + grain * 0.06);
-    vec3 graniteCol = mix(vec3(0.09, 0.10, 0.14), vec3(0.18, 0.19, 0.24), vein * 0.48) * stoneRough;
-    vec3 crystalCol = mix(uAccent, vec3(1.0, 0.96, 0.86), 0.35);
-
-    vec3 baseCol = marbleCol;
-    baseCol = mix(baseCol, bronzeCol, isBronze);
-    baseCol = mix(baseCol, graniteCol, isGranite);
-
-    // Signature Arcane chiaroscuro: blazing golden oculus backlight vs cool indigo flank shadow
-    vec3 oculusPos = vec3(0.0, 11.5, -22.0);
-    vec3 backDir = normalize(oculusPos - p);
-    vec3 coolDir = normalize(vec3(p.x >= 0.0 ? 0.88 : -0.88, 0.36, 0.48));
-    vec3 keyDir = normalize(vec3(0.18, 0.82, 0.56));
-
-    float diffBack = max(dot(N, backDir), 0.0);
-    float diffCool = max(dot(N, coolDir), 0.0);
-    float diffKey = max(dot(N, keyDir), 0.0);
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-    float specPow = mix(16.0, 52.0, isBronze);
-    float specAmt = mix(0.12, 0.82, isBronze);
-    vec3 Hback = normalize(backDir + V);
-    float specBack = pow(max(dot(N, Hback), 0.0), specPow) * specAmt;
-    vec3 Hkey = normalize(keyDir + V);
-    float specKey = pow(max(dot(N, Hkey), 0.0), specPow) * specAmt * 0.60;
-
-    float ao = mix(0.14, 1.0, clamp(vAo, 0.0, 1.0));
-    vec3 goldLight = mix(vec3(1.0, 0.78, 0.38), uAccent, 0.22);
-    vec3 coolLight = vec3(0.20, 0.36, 0.68);
-
-    vec3 lit = baseCol * (0.16 + diffKey * 0.40 + diffBack * 0.36) * ao
-      + baseCol * coolLight * (0.34 + diffCool * 0.92) * ao
-      + goldLight * (fresnel * (1.12 + isBronze * 0.48) + specBack + diffBack * 0.14)
-      + mix(coolLight, goldLight, 0.55) * specKey;
-
-    // Luminous pulsing arcane core crystals (Wizard orb, Cleric shield, Ranger arrow, Bard lyre, braziers)
-    float pulse = 0.88 + 0.18 * sin(uTime * 2.8 + p.x);
-    vec3 crystalLit = crystalCol * (1.30 * pulse) + vec3(1.0) * fresnel * 0.65;
-    lit = mix(lit, crystalLit, isCrystal);
-
-    // Subtle distance atmospheric haze into smoky cathedral twilight
-    float dist = length(uCamPos - p);
-    float fog = 1.0 - exp(-pow(dist * 0.024, 1.55));
-    lit = mix(lit, uFogColor, clamp(fog, 0.0, 0.66));
+    float fog = 1.0 - exp(-pow(dist * 0.0068, 1.45));
+    lit = mix(lit, uFogColor, clamp(fog, 0.0, 0.24));
 
     gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
   }
@@ -1232,20 +1232,16 @@ const STATUE_FS = `
 
 const FLOOR_VS = `
   attribute vec3 aPos;
-  attribute vec2 aUv;
   uniform mat4 uVP;
   varying vec3 vWorldPos;
-  varying vec2 vUv;
   void main() {
     vWorldPos = aPos;
-    vUv = aUv;
     gl_Position = uVP * vec4(aPos, 1.0);
   }
 `;
 
 const FLOOR_FS = `
   precision mediump float;
-  uniform sampler2D uMarbleTex;
   uniform vec3 uCamPos;
   uniform vec3 uAccent;
   uniform vec3 uFogColor;
@@ -1261,17 +1257,15 @@ const FLOOR_FS = `
   uniform float uRingPosZ;
   uniform float uRingTime;
   varying vec3 vWorldPos;
-  varying vec2 vUv;
 
   float dieShadow(vec4 s, vec2 xz) {
     float h = max(0.0, s.z);
-    // Cast elongated shadow forward (+Z) from blazing Rose Oculus backlight at -Z
-    vec2 sc = s.xy + vec2(0.0, 0.35 + h * 0.24);
-    float rad = s.w * (1.0 + h * 0.35);
+    vec2 sc = s.xy + vec2(0.0, 0.25 + h * 0.14);
+    float rad = s.w * (1.0 + h * 0.22);
     float d = length(xz - sc);
-    float soft = 0.52 + h * 0.62;
-    float strength = clamp(0.80 - h * 0.08, 0.16, 0.80);
-    return (1.0 - smoothstep(rad * 0.30, rad + soft, d)) * strength;
+    float soft = 0.55 + h * 0.52;
+    float strength = clamp(0.76 - h * 0.032, 0.14, 0.76);
+    return (1.0 - smoothstep(rad * 0.28, rad + soft, d)) * strength;
   }
 
   float ringBand(float d, float r, float w) {
@@ -1280,148 +1274,90 @@ const FLOOR_FS = `
 
   void main() {
     vec2 xz = vWorldPos.xz;
-    vec3 marble = texture2D(uMarbleTex, vUv).rgb;
-
-    // Analytical antique-bronze Celestial Astrolabe inlaid crisply at (0, 0)
+    float dist = length(uCamPos - vWorldPos);
     float rC = length(xz);
-    float angC = atan(xz.y, xz.x);
-    float inlay = 0.0;
-    inlay = max(inlay, ringBand(rC, 2.85, 0.055));
-    inlay = max(inlay, ringBand(rC, 4.15, 0.075));
-    inlay = max(inlay, ringBand(rC, 4.55, 0.035));
-    inlay = max(inlay, ringBand(rC, 6.20, 0.050));
-    float tickAng = abs(sin(angC * 6.0));
-    if (rC > 4.12 && rC < 4.58 && tickAng < 0.06) inlay = max(inlay, 0.92);
-    float cardRay = min(abs(xz.x), abs(xz.y));
-    if (rC > 2.85 && rC < 6.20 && cardRay < 0.045) inlay = max(inlay, 0.72);
-    float triLine = abs(cos(mod(angC + 1.5708, 2.0944) - 1.0472) * rC - 1.42);
-    if (rC < 2.88 && triLine < 0.038) inlay = max(inlay, 0.65);
 
-    vec3 bronzeInlay = mix(vec3(0.76, 0.56, 0.24), uAccent, 0.18);
-    vec3 baseFloor = mix(marble, bronzeInlay, inlay * 0.72);
+    // Distance-attenuated WebGL1-safe simulation grid (2m minor, 10m major, + nodes at 10m)
+    float aaMinor = 0.028 + dist * 0.0022;
+    float aaMajor = 0.048 + dist * 0.0038;
+    vec2 m2 = abs(fract(xz / 2.0 + 0.5) - 0.5) * 2.0;
+    float gMinor = 1.0 - smoothstep(aaMinor * 0.4, aaMinor * 1.4, min(m2.x, m2.y));
+    float minorFade = (1.0 - smoothstep(32.0, 92.0, dist));
 
-    // Blazing Rose Oculus specular sheen down the marble corridor
-    float streakX = exp(-xz.x * xz.x * 0.045);
-    float streakZ = smoothstep(10.0, -20.0, xz.y);
-    float oculusRefl = streakX * streakZ * 0.72;
-    float centerAltar = 1.0 - smoothstep(2.0, 12.5, rC);
+    vec2 m10 = abs(fract(xz / 10.0 + 0.5) - 0.5) * 10.0;
+    float gMajor = 1.0 - smoothstep(aaMajor * 0.4, aaMajor * 1.5, min(m10.x, m10.y));
+    float majorFade = (1.0 - smoothstep(75.0, 175.0, dist));
 
-    vec3 col = baseFloor * (0.28 + centerAltar * 0.65 + oculusRefl * 0.55)
-      + mix(vec3(1.0, 0.78, 0.38), uAccent, 0.20) * (oculusRefl * 0.26 + inlay * centerAltar * 0.18)
-      + vec3(0.16, 0.24, 0.42) * (1.0 - centerAltar) * 0.16;
+    // Subtle '+' coordinate crosshairs at 10m intersections
+    float crossX = (1.0 - smoothstep(0.03, 0.12 + dist * 0.002, m10.x)) * (1.0 - smoothstep(0.45, 0.70, m10.y));
+    float crossZ = (1.0 - smoothstep(0.03, 0.12 + dist * 0.002, m10.y)) * (1.0 - smoothstep(0.45, 0.70, m10.x));
+    float crossMark = max(crossX, crossZ) * (1.0 - smoothstep(35.0, 110.0, dist));
 
-    // Dynamic ground shadows under soaring/resting dice
+    // Crisp minimalist concentric landing reticle centered at (0, 0)
+    float retAA = 0.045 + dist * 0.0012;
+    float reticle = 0.0;
+    reticle = max(reticle, ringBand(rC, 2.2, retAA));
+    reticle = max(reticle, ringBand(rC, 4.6, retAA * 1.2));
+    reticle = max(reticle, ringBand(rC, 8.8, retAA * 1.1));
+    float axisLine = (1.0 - smoothstep(0.025, 0.075, min(abs(xz.x), abs(xz.y)))) * (1.0 - smoothstep(10.0, 95.0, rC));
+
+    vec3 baseSlate = mix(vec3(0.048, 0.068, 0.106), vec3(0.032, 0.046, 0.076), smoothstep(0.0, 60.0, rC));
+    vec3 gridCol = mix(vec3(0.32, 0.48, 0.72), uAccent, 0.25);
+    vec3 retCol = mix(vec3(0.84, 0.88, 0.96), uAccent, 0.55);
+
+    vec3 col = baseSlate;
+    col += gridCol * (gMinor * 0.11 * minorFade + gMajor * 0.24 * majorFade + crossMark * 0.34);
+    col += retCol * (reticle * 0.48 + axisLine * 0.22);
+
+    // Subtle soft ambient spotlight over landing center
+    col += vec3(0.10, 0.15, 0.24) * exp(-rC * rC * 0.0042) * 0.75;
+
+    // Ground shadows under soaring/resting dice
     float sh = 0.0;
     if (uCount > 0) sh = max(sh, dieShadow(uShadow0, xz));
     if (uCount > 1) sh = max(sh, dieShadow(uShadow1, xz));
     if (uCount > 2) sh = max(sh, dieShadow(uShadow2, xz));
     if (uCount > 3) sh = max(sh, dieShadow(uShadow3, xz));
-    col *= (1.0 - sh * 0.76);
+    col *= (1.0 - sh * 0.68);
 
-    // Authentic Concentric Kinetic Shockwave + Contact Core Flash + Subtle Hairline Stone Cracks
+    // Crisp concentric kinetic shockwave + contact flash + subtle hairline cracks
     if (uWaveTime > 0.0 && uWaveTime < 1.35) {
       float wt = uWaveTime;
       vec2 dVec = xz - uWavePos.xz;
       float dw = length(dVec);
       float wAng = atan(dVec.y, dVec.x);
 
-      // Brief glowing impact core right under the striking die edge
-      float coreFlash = exp(-dw * dw * 3.2) * exp(-wt * 5.8);
+      float coreFlash = exp(-dw * dw * 3.0) * exp(-wt * 5.4);
+      float r1 = 0.24 + wt * 7.6;
+      float wave1 = smoothstep(r1 - 0.68, r1, dw) * (1.0 - smoothstep(r1, r1 + 0.15, dw)) * exp(-wt * 1.30);
+      float r2 = max(0.0, wt - 0.10) * 5.4;
+      float wave2 = wt > 0.10 ? (1.0 - smoothstep(0.0, 0.22, abs(dw - r2))) * exp(-(wt - 0.10) * 1.8) : 0.0;
+      float r3 = max(0.0, wt - 0.22) * 3.8;
+      float wave3 = wt > 0.22 ? (1.0 - smoothstep(0.0, 0.22, abs(dw - r3))) * exp(-(wt - 0.22) * 2.15) : 0.0;
 
-      // Asymmetric crisp leading kinetic pressure wave (sharp outer cliff + glowing wake)
-      float r1 = 0.22 + wt * 7.2;
-      float wave1 = smoothstep(r1 - 0.65, r1, dw) * (1.0 - smoothstep(r1, r1 + 0.14, dw)) * exp(-wt * 1.35);
-
-      // Secondary harmonic ring & tertiary echo ring
-      float r2 = max(0.0, wt - 0.10) * 5.2;
-      float wave2 = wt > 0.10 ? (1.0 - smoothstep(0.0, 0.20, abs(dw - r2))) * exp(-(wt - 0.10) * 1.85) : 0.0;
-      float r3 = max(0.0, wt - 0.22) * 3.6;
-      float wave3 = wt > 0.22 ? (1.0 - smoothstep(0.0, 0.20, abs(dw - r3))) * exp(-(wt - 0.22) * 2.2) : 0.0;
-
-      // Subtle razor-thin jagged marble stress cracks (0.18 < dw < 2.3, NO central pinwheel!)
-      float crackMask = smoothstep(0.18, 0.36, dw) * (1.0 - smoothstep(1.55, 2.30, dw)) * (1.0 - smoothstep(0.0, 0.60, wt));
+      float crackMask = smoothstep(0.18, 0.36, dw) * (1.0 - smoothstep(1.55, 2.35, dw)) * (1.0 - smoothstep(0.0, 0.60, wt));
       float ca = pow(abs(sin(wAng * 7.0 + sin(dw * 5.5) * 0.35)), 28.0);
       float cb = pow(abs(sin(wAng * 11.0 - cos(dw * 4.0) * 0.40)), 28.0);
       float cracks = (ca + cb) * crackMask * 0.65;
 
-      vec3 coreGold = mix(vec3(1.0, 0.92, 0.62), uAccent, 0.36);
-      vec3 edgeCol = mix(vec3(1.0, 0.74, 0.36), uAccent, 0.58);
-      col += (coreGold * (coreFlash * 1.65 + wave1 * 1.45 + cracks) + edgeCol * (wave2 * 0.92 + wave3 * 0.58)) * uWaveStrength;
+      vec3 coreCol = mix(vec3(0.95, 0.96, 1.0), uAccent, 0.45);
+      vec3 edgeCol = mix(vec3(0.62, 0.80, 1.0), uAccent, 0.65);
+      col += (coreCol * (coreFlash * 1.65 + wave1 * 1.50 + cracks) + edgeCol * (wave2 * 0.96 + wave3 * 0.62)) * uWaveStrength;
     }
 
-    // Hero settle confirmation ring (Cut 6)
+    // Hero settle confirmation ring
     if (uRingTime > 0.0 && uRingTime < 1.0) {
-      float rr = 0.65 + uRingTime * 3.1;
+      float rr = 0.72 + uRingTime * 3.2;
       float rd = abs(length(xz - vec2(uRingPosX, uRingPosZ)) - rr);
-      float ra = (1.0 - smoothstep(0.0, 0.24, rd)) * (1.0 - uRingTime) * 0.95;
-      col += mix(vec3(1.0, 0.85, 0.45), uAccent, 0.45) * ra * 1.25;
+      float ra = (1.0 - smoothstep(0.0, 0.22, rd)) * (1.0 - uRingTime) * 0.95;
+      col += mix(vec3(0.90, 0.95, 1.0), uAccent, 0.55) * ra * 1.25;
     }
 
-    float dist = length(uCamPos - vWorldPos);
-    float fog = 1.0 - exp(-pow(dist * 0.025, 1.55));
-    col = mix(col, uFogColor, clamp(fog, 0.0, 0.72));
+    // Seamless infinite horizon fog matching sky dome horizon
+    float fog = 1.0 - exp(-pow(dist * 0.0086, 1.72));
+    col = mix(col, uFogColor, clamp(fog, 0.0, 0.98));
 
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-  }
-`;
-
-const WALL_VS = `
-  attribute vec3 aPos;
-  attribute vec2 aUv;
-  uniform mat4 uVP;
-  varying vec2 vUv;
-  void main() {
-    vUv = aUv;
-    gl_Position = uVP * vec4(aPos, 1.0);
-  }
-`;
-
-const WALL_FS = `
-  precision mediump float;
-  uniform sampler2D uTex;
-  uniform float uPulse;
-  varying vec2 vUv;
-  void main() {
-    vec3 col = texture2D(uTex, vUv).rgb * (0.94 + uPulse * 0.08);
-    gl_FragColor = vec4(col, 1.0);
-  }
-`;
-
-const BEAM_VS = `
-  attribute vec3 aPos;
-  attribute vec3 aNorm;
-  attribute vec2 aUv;
-  uniform mat4 uVP;
-  varying vec3 vWorldPos;
-  varying vec3 vWorldNorm;
-  varying vec2 vUv;
-  void main() {
-    vWorldPos = aPos;
-    vWorldNorm = normalize(aNorm);
-    vUv = aUv;
-    gl_Position = uVP * vec4(aPos, 1.0);
-  }
-`;
-
-const BEAM_FS = `
-  precision mediump float;
-  uniform vec3 uCamPos;
-  uniform vec3 uColor;
-  uniform vec3 uAccent;
-  uniform float uTime;
-  varying vec3 vWorldPos;
-  varying vec3 vWorldNorm;
-  varying vec2 vUv;
-  void main() {
-    vec3 V = normalize(uCamPos - vWorldPos);
-    float edgeFade = pow(clamp(sin(vUv.x * 3.14159265), 0.0, 1.0), 2.2);
-    float lenFade = (1.0 - smoothstep(0.0, 0.98, vUv.y)) * smoothstep(0.0, 0.08, vUv.y);
-    float viewFade = pow(abs(dot(normalize(vWorldNorm), V)), 0.65);
-    float streak = 0.78 + 0.22 * sin(vUv.x * 18.0 + uTime * 0.45 + vUv.y * 5.0);
-    float a = edgeFade * lenFade * viewFade * streak * 0.26;
-    if (a < 0.004) discard;
-    vec3 col = mix(uColor, uAccent, 0.16 + vUv.y * 0.14);
-    gl_FragColor = vec4(col, a);
   }
 `;
 
@@ -1444,13 +1380,12 @@ const SHOCK_FS = `
   uniform float uProgress;
   varying vec2 vUv;
   void main() {
-    // Sharp bright leading crest near v=0.65, fading downward at edges & over time
     float crest = exp(-pow((vUv.y - 0.66) * 4.2, 2.0));
     float ripple = 0.78 + 0.22 * sin(vUv.x * 37.7 + uProgress * 12.0);
     float fade = (1.0 - smoothstep(0.0, 1.0, uProgress));
-    float a = crest * ripple * fade * 0.78;
+    float a = crest * ripple * fade * 0.80;
     if (a < 0.008) discard;
-    vec3 col = mix(uColor, uAccent, 0.35 + (1.0 - vUv.y) * 0.35);
+    vec3 col = mix(uColor, uAccent, 0.42 + (1.0 - vUv.y) * 0.35);
     gl_FragColor = vec4(col, a);
   }
 `;
@@ -1464,7 +1399,7 @@ const PT_VS = `
   void main() {
     vec4 clip = uVP * vec4(aPos, 1.0);
     gl_Position = clip;
-    gl_PointSize = clamp(aSize / max(1.0, clip.w * 0.24), 1.5, 22.0);
+    gl_PointSize = clamp(aSize / max(1.0, clip.w * 0.12), 2.0, 24.0);
     vAlpha = aAlpha;
   }
 `;
@@ -1494,7 +1429,7 @@ function compileShader(gl, type, src) {
   return sh;
 }
 
-function createProgram(gl, vsSrc, fsSrc) {
+export function createProgram(gl, vsSrc, fsSrc) {
   const vs = compileShader(gl, gl.VERTEX_SHADER, vsSrc);
   const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc);
   if (!vs || !fs) return null;
@@ -1510,7 +1445,7 @@ function createProgram(gl, vsSrc, fsSrc) {
   return prog;
 }
 
-function uploadAtlasTexture(gl, canvasEl, repeat = false) {
+export function uploadAtlasTexture(gl, canvasEl, repeat = false) {
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
@@ -1530,33 +1465,11 @@ function uploadAtlasTexture(gl, canvasEl, repeat = false) {
   return tex;
 }
 
-function makeBuf(gl, data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) {
+export function makeBuf(gl, data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) {
   const b = gl.createBuffer();
   gl.bindBuffer(target, b);
   gl.bufferData(target, data, usage);
   return b;
-}
-
-function uploadSculptBatch(gl, buffers) {
-  return {
-    posBuf: makeBuf(gl, buffers.positions),
-    normBuf: makeBuf(gl, buffers.normals),
-    aoBuf: makeBuf(gl, buffers.aos),
-    matBuf: makeBuf(gl, buffers.mats),
-    idxBuf: makeBuf(gl, buffers.indices, gl.ELEMENT_ARRAY_BUFFER),
-    count: buffers.indexCount,
-  };
-}
-
-function mat4FromPosRotY(pos, rotY = 0) {
-  const c = Math.cos(rotY);
-  const s = Math.sin(rotY);
-  return new Float32Array([
-    c, 0, -s, 0,
-    0, 1, 0, 0,
-    s, 0, c, 0,
-    pos[0], pos[1], pos[2], 1,
-  ]);
 }
 
 function initSharedGL() {
@@ -1568,58 +1481,28 @@ function initSharedGL() {
   const gl = canvas.getContext('webgl', { alpha: false, antialias: true });
   if (!gl) return null;
 
+  const skyProgram = createProgram(gl, SKY_VS, SKY_FS);
   const dieProgram = createProgram(gl, DIE_VS, DIE_FS);
-  const statueProgram = createProgram(gl, STATUE_VS, STATUE_FS);
   const floorProgram = createProgram(gl, FLOOR_VS, FLOOR_FS);
-  const wallProgram = createProgram(gl, WALL_VS, WALL_FS);
-  const beamProgram = createProgram(gl, BEAM_VS, BEAM_FS);
   const shockProgram = createProgram(gl, SHOCK_VS, SHOCK_FS);
   const ptProgram = createProgram(gl, PT_VS, PT_FS);
-  if (!dieProgram || !statueProgram || !floorProgram || !wallProgram || !beamProgram || !shockProgram || !ptProgram) {
+  if (!skyProgram || !dieProgram || !floorProgram || !shockProgram || !ptProgram) {
     return null;
   }
 
-  // Grand honed marble floor quad covering entire Pantheon corridor
+  // Vast infinite-feel simulation plain [-180..180, -220..120]
   const floorPos = makeBuf(gl, new Float32Array([
-    -24, 0, -26,  24, 0, -26,  24, 0, 16,
-    -24, 0, -26,  24, 0, 16,  -24, 0, 16,
-  ]));
-  const floorUv = makeBuf(gl, new Float32Array([
-    0, 0,  8, 0,  8, 7,
-    0, 0,  8, 7,  0, 7,
-  ]));
-  const marbleTexCache = new Map();
-
-  // Monumental cathedral Rose Oculus wall quad at z = -23.5 (exact 2:1 = 44x22)
-  const wallPos = makeBuf(gl, new Float32Array([
-    -22, -1.0, -23.5,  22, -1.0, -23.5,  22, 21.0, -23.5,
-    -22, -1.0, -23.5,  22, 21.0, -23.5,  -22, 21.0, -23.5,
-  ]));
-  const wallUv = makeBuf(gl, new Float32Array([
-    0, 1,  1, 1,  1, 0,
-    0, 1,  1, 0,  0, 0,
+    -180, 0, -220,  180, 0, -220,  180, 0, 120,
+    -180, 0, -220,  180, 0, 120,  -180, 0, 120,
   ]));
 
-  // Upload 6 TRPG class archetype statues + Gothic architecture
-  const statueEntries = buildPantheonStatues().map((s) => ({
-    id: s.id,
-    label: s.label,
-    model: mat4FromPosRotY(s.pos, s.rotY),
-    gpu: uploadSculptBatch(gl, s.buffers),
-  }));
-  const archGpu = uploadSculptBatch(gl, buildCathedralArchitecture());
-
-  // Upload 3D volumetric god-ray light shafts
-  const beamCpu = buildLightShafts();
-  const beamGpu = {
-    posBuf: makeBuf(gl, beamCpu.positions),
-    normBuf: makeBuf(gl, beamCpu.normals),
-    uvBuf: makeBuf(gl, beamCpu.uvs),
-    idxBuf: makeBuf(gl, beamCpu.indices, gl.ELEMENT_ARRAY_BUFFER),
-    count: beamCpu.count,
+  const skyCpu = buildSkyDomeMesh(240, 20, 32);
+  const skyGpu = {
+    posBuf: makeBuf(gl, skyCpu.positions),
+    idxBuf: makeBuf(gl, skyCpu.indices, gl.ELEMENT_ARRAY_BUFFER),
+    count: skyCpu.count,
   };
 
-  // Upload 3D expanding ground-impact shockwave collar mesh
   const shockCpu = buildShockwaveMesh();
   const shockGpu = {
     posBuf: makeBuf(gl, shockCpu.positions),
@@ -1628,7 +1511,7 @@ function initSharedGL() {
     count: shockCpu.count,
   };
 
-  const MAX_PTS = 160;
+  const MAX_PTS = 240;
   const ptPosBuf = makeBuf(gl, new Float32Array(MAX_PTS * 3), gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
   const ptSizeBuf = makeBuf(gl, new Float32Array(MAX_PTS), gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
   const ptAlphaBuf = makeBuf(gl, new Float32Array(MAX_PTS), gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
@@ -1637,28 +1520,25 @@ function initSharedGL() {
     canvas,
     gl,
     MAX_PTS,
+    skyProgram,
     dieProgram,
-    statueProgram,
     floorProgram,
-    wallProgram,
-    beamProgram,
     shockProgram,
     ptProgram,
     floorPos,
-    floorUv,
-    marbleTexCache,
-    wallPos,
-    wallUv,
-    wallTexCache: new Map(),
-    statueEntries,
-    archGpu,
-    archModel: mat4FromPosRotY([0, 0, 0], 0),
-    beamGpu,
+    skyGpu,
     shockGpu,
     ptPosBuf,
     ptSizeBuf,
     ptAlphaBuf,
     meshCache: new Map(),
+    skyLocs: {
+      aPos: gl.getAttribLocation(skyProgram, 'aPos'),
+      uVP: gl.getUniformLocation(skyProgram, 'uVP'),
+      uCamPos: gl.getUniformLocation(skyProgram, 'uCamPos'),
+      uHorizonCol: gl.getUniformLocation(skyProgram, 'uHorizonCol'),
+      uAccent: gl.getUniformLocation(skyProgram, 'uAccent'),
+    },
     dieLocs: {
       aPos: gl.getAttribLocation(dieProgram, 'aPos'),
       aNorm: gl.getAttribLocation(dieProgram, 'aNorm'),
@@ -1673,23 +1553,9 @@ function initSharedGL() {
       uFlash: gl.getUniformLocation(dieProgram, 'uFlash'),
       uTime: gl.getUniformLocation(dieProgram, 'uTime'),
     },
-    statueLocs: {
-      aPos: gl.getAttribLocation(statueProgram, 'aPos'),
-      aNorm: gl.getAttribLocation(statueProgram, 'aNorm'),
-      aAo: gl.getAttribLocation(statueProgram, 'aAo'),
-      aMat: gl.getAttribLocation(statueProgram, 'aMat'),
-      uModel: gl.getUniformLocation(statueProgram, 'uModel'),
-      uVP: gl.getUniformLocation(statueProgram, 'uVP'),
-      uCamPos: gl.getUniformLocation(statueProgram, 'uCamPos'),
-      uAccent: gl.getUniformLocation(statueProgram, 'uAccent'),
-      uFogColor: gl.getUniformLocation(statueProgram, 'uFogColor'),
-      uTime: gl.getUniformLocation(statueProgram, 'uTime'),
-    },
     floorLocs: {
       aPos: gl.getAttribLocation(floorProgram, 'aPos'),
-      aUv: gl.getAttribLocation(floorProgram, 'aUv'),
       uVP: gl.getUniformLocation(floorProgram, 'uVP'),
-      uMarbleTex: gl.getUniformLocation(floorProgram, 'uMarbleTex'),
       uCamPos: gl.getUniformLocation(floorProgram, 'uCamPos'),
       uAccent: gl.getUniformLocation(floorProgram, 'uAccent'),
       uFogColor: gl.getUniformLocation(floorProgram, 'uFogColor'),
@@ -1704,23 +1570,6 @@ function initSharedGL() {
       uRingPosX: gl.getUniformLocation(floorProgram, 'uRingPosX'),
       uRingPosZ: gl.getUniformLocation(floorProgram, 'uRingPosZ'),
       uRingTime: gl.getUniformLocation(floorProgram, 'uRingTime'),
-    },
-    wallLocs: {
-      aPos: gl.getAttribLocation(wallProgram, 'aPos'),
-      aUv: gl.getAttribLocation(wallProgram, 'aUv'),
-      uVP: gl.getUniformLocation(wallProgram, 'uVP'),
-      uTex: gl.getUniformLocation(wallProgram, 'uTex'),
-      uPulse: gl.getUniformLocation(wallProgram, 'uPulse'),
-    },
-    beamLocs: {
-      aPos: gl.getAttribLocation(beamProgram, 'aPos'),
-      aNorm: gl.getAttribLocation(beamProgram, 'aNorm'),
-      aUv: gl.getAttribLocation(beamProgram, 'aUv'),
-      uVP: gl.getUniformLocation(beamProgram, 'uVP'),
-      uCamPos: gl.getUniformLocation(beamProgram, 'uCamPos'),
-      uColor: gl.getUniformLocation(beamProgram, 'uColor'),
-      uAccent: gl.getUniformLocation(beamProgram, 'uAccent'),
-      uTime: gl.getUniformLocation(beamProgram, 'uTime'),
     },
     shockLocs: {
       aPos: gl.getAttribLocation(shockProgram, 'aPos'),
@@ -1742,23 +1591,7 @@ function initSharedGL() {
   return sharedGL;
 }
 
-function getOrBuildMarbleTex(ctx, theme) {
-  const key = theme?.key || 'DEFAULT';
-  if (ctx.marbleTexCache.has(key)) return ctx.marbleTexCache.get(key);
-  const tex = uploadAtlasTexture(ctx.gl, createMarbleFloorCanvas(theme), true);
-  ctx.marbleTexCache.set(key, tex);
-  return tex;
-}
-
-function getOrBuildWallTex(ctx, theme) {
-  const key = theme?.key || 'DEFAULT';
-  if (ctx.wallTexCache.has(key)) return ctx.wallTexCache.get(key);
-  const tex = uploadAtlasTexture(ctx.gl, createPantheonBackdropCanvas(theme), false);
-  ctx.wallTexCache.set(key, tex);
-  return tex;
-}
-
-function getOrBuildGLMesh(ctx, sides) {
+export function getOrBuildGLMesh(ctx, sides) {
   const s = normalizeSideKey(sides);
   if (ctx.meshCache.has(s)) return ctx.meshCache.get(s);
   const { gl } = ctx;
@@ -1818,11 +1651,41 @@ function buildCritEmblemHtml(style) {
 }
 
 // ============================================================================
-// 10s+ ARCANE-INSPIRED MULTI-CAMERA PANTHEON CUTSCENE ORCHESTRATOR
+// STRONG IMPACT CUTSCENE ROUTER + VAST MINIMALIST SIMULATION MAP
 // ============================================================================
 export function playCinematicDice3D(opts = {}) {
+  const themeKey = String(opts?.theme?.key || '').toUpperCase();
+
+  // Route WIS rolls -> Dedicated HiDPI 2D Arcane Magic-Circle Clock
+  if (themeKey === 'WIS') {
+    return playArcaneClockWisCutscene(opts);
+  }
+
   const ctx = initSharedGL();
   if (!ctx) return null;
+
+  // Route STR rolls -> Dedicated 3D Forge Weapon-Enhancement Cutscene
+  if (themeKey === 'STR') {
+    const forgeHelpers = {
+      normalizeSideKey,
+      getOrBuildGLMesh,
+      createProgram,
+      makeBuf,
+      uploadAtlasTexture,
+      useAttribLayout,
+      mat4Perspective,
+      mat4LookAt,
+      mat4Mul,
+      mat4FromPosQuatScale,
+      quatFromAxisAngle,
+      quatMul,
+      faceTargetQuaternion,
+      esc,
+      buildCritEmblemHtml,
+      makeRng,
+    };
+    return playForgeStrCutscene(ctx, opts, forgeHelpers);
+  }
 
   const {
     msg,
@@ -1849,12 +1712,9 @@ export function playCinematicDice3D(opts = {}) {
   const effSides = normalizeSideKey(sides);
   const isCustomFace = !([4, 6, 8, 10, 12, 20].includes(Number(sides)));
   const glMesh = getOrBuildGLMesh(ctx, effSides);
-  const wallTex = getOrBuildWallTex(ctx, theme);
-  const marbleTex = getOrBuildMarbleTex(ctx, theme);
   const { gl } = ctx;
-  const rimRgb = hexToRgbNorm(theme?.primary || '#f6cf6b');
+  const rimRgb = hexToRgbNorm(theme?.primary || '#7dd3fc');
 
-  // Overlay DOM (100% opaque cathedral obsidian backdrop)
   const overlay = document.createElement('div');
   overlay.className = [
     'impact-overlay',
@@ -1877,7 +1737,7 @@ export function playCinematicDice3D(opts = {}) {
       <span class="impact-actor-badge">${esc(badgeText)}</span>
       <span class="impact-actor-name">${esc(actorName)}</span>
       <span class="impact-move-title">${esc(title)}</span>
-      <span class="cinema-die-counter" id="cinemaDieCounter">PANTHEON</span>
+      <span class="cinema-die-counter" id="cinemaDieCounter">SIMULATION</span>
     </div>
     <div class="cinema-hud-bottom">
       <div class="cinema-tally-bar" id="cinemaTallyBar"></div>
@@ -1922,30 +1782,25 @@ export function playCinematicDice3D(opts = {}) {
 
   const resizeCanvas = () => {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(1, window.innerWidth);
-    const h = Math.max(1, window.innerHeight);
-    ctx.canvas.width = Math.round(w * dpr);
-    ctx.canvas.height = Math.round(h * dpr);
+    ctx.canvas.width = Math.round(Math.max(1, window.innerWidth) * dpr);
+    ctx.canvas.height = Math.round(Math.max(1, window.innerHeight) * dpr);
     gl.viewport(0, 0, ctx.canvas.width, ctx.canvas.height);
   };
   resizeCanvas();
   window.addEventListener('resize', resizeCanvas);
 
-  // Build POT dice texture atlases
   const ownedTextures = [];
   const sharedTex = isCustomFace ? null : uploadAtlasTexture(gl, createDieAtlasCanvas(glMesh.cpu, theme, null), false);
   if (sharedTex) ownedTextures.push(sharedTex);
 
-  // Arcane-paced 10s+ cutscene schedule
+  // Two-phase vast simulation schedule: sweeping long distant arc -> close-up impact
   const N = Math.max(1, diceList.length);
-  const introMs = N === 1 ? 2200 : (N === 2 ? 1800 : 1400);
+  const introMs = 950;
   const dieDurations = N === 1
-    ? [9400]
+    ? [8800]
     : N === 2
-      ? [7200, 5600]
-      : N === 3
-        ? [5600, 4000, 4000]
-        : diceList.map((_, i) => (i === 0 ? 4800 : 3200));
+      ? [6200, 5400]
+      : diceList.map((_, i) => (i === 0 ? 5400 : 4200));
 
   const dieStartMs = [];
   let cursor = introMs;
@@ -1955,8 +1810,8 @@ export function playCinematicDice3D(opts = {}) {
   }
   const finaleStartMs = cursor;
 
-  const dieScale = N >= 4 ? 0.84 : 0.92;
-  const spacing = N >= 4 ? 2.45 : (N === 3 ? 2.85 : 3.2);
+  const dieScale = N >= 4 ? 0.86 : 0.96;
+  const spacing = N >= 4 ? 2.45 : (N === 3 ? 2.85 : 3.25);
   const baseSeed = Math.floor(Date.now() % 100000) + 17;
 
   const dieStates = diceList.map((d, idx) => {
@@ -1985,35 +1840,25 @@ export function playCinematicDice3D(opts = {}) {
     };
   });
 
-  // 110 backlit floating gold/ash dust motes suspended in the cathedral god-rays
-  const dustRng = makeRng(baseSeed + 888);
-  const motes = Array.from({ length: 110 }, () => ({
-    x: (dustRng() - 0.5) * 18,
-    y: 0.4 + dustRng() * 10.1,
-    z: -18.0 + dustRng() * 24.0,
-    vx: (dustRng() - 0.5) * 0.16,
-    vy: 0.05 + dustRng() * 0.12,
-    size: 5 + dustRng() * 10,
-    phase: dustRng() * Math.PI * 2,
-  }));
+  // Subtle luminous wake trail along soaring parabola + first-impact sparks
+  const wakeTrail = [];
   const sparks = [];
+  let wakeTimer = 0;
 
   const spawnImpactSparks = (pos, count = 44, strength = 1.0) => {
     const srng = makeRng(Math.floor(Math.random() * 99999) + 11);
     for (let i = 0; i < count; i += 1) {
-      if (sparks.length >= 50) sparks.shift();
+      if (sparks.length >= 60) sparks.shift();
       const ang = srng() * Math.PI * 2;
-      const spd = (1.6 + srng() * 3.8) * Math.min(1.45, Math.max(0.65, strength));
+      const spd = (1.8 + srng() * 4.2) * Math.min(1.45, Math.max(0.65, strength));
       sparks.push({
-        x: pos[0],
-        y: 0.08,
-        z: pos[2],
+        x: pos[0], y: 0.08, z: pos[2],
         vx: Math.cos(ang) * spd,
-        vy: 1.1 + srng() * 2.8,
+        vy: 1.2 + srng() * 3.0,
         vz: Math.sin(ang) * spd,
         age: 0,
         life: 0.72 + srng() * 0.65,
-        size: 6 + srng() * 11,
+        size: 8 + srng() * 12,
       });
     }
   };
@@ -2042,7 +1887,6 @@ export function playCinematicDice3D(opts = {}) {
     void cutFlashEl.offsetWidth;
     cutFlashEl.classList.add('active');
   };
-
   const flashImpact = () => {
     if (!impactFlashEl) return;
     impactFlashEl.classList.remove('active');
@@ -2083,36 +1927,23 @@ export function playCinematicDice3D(opts = {}) {
     onFireToken?.();
     onDone?.();
   };
-
   overlay.addEventListener('click', cleanup);
 
-  // Strictly monotonic time-dilation curve with dramatic first-impact slow-mo hitstop
+  // Two-phase time dilation: graceful slow-mo flight over towering arc -> hitstop close-up impact
   const mapLocalTToSim = (localT, sim) => {
     const tImp = Math.max(0.05, Math.min(sim.totalSimTime, sim.firstBounceT));
-    const tHitEnd = Math.min(sim.totalSimTime, tImp + 0.04);
+    const tHitEnd = Math.min(sim.totalSimTime, tImp + 0.045);
     const tEnd = sim.totalSimTime;
-    if (localT < 0.18) return (tImp * 0.36) * (localT / 0.18);
-    if (localT < 0.34) return tImp * (0.36 + 0.26 * ((localT - 0.18) / 0.16));
-    if (localT < 0.53) return tImp * (0.62 + 0.22 * ((localT - 0.34) / 0.19));
-    if (localT < 0.64) return tImp * (0.84 + 0.11 * ((localT - 0.53) / 0.11));
-    if (localT < 0.68) return tImp * (0.95 + 0.05 * ((localT - 0.64) / 0.04));
-    if (localT < 0.73) return tImp + (tHitEnd - tImp) * ((localT - 0.68) / 0.05); // Slow-mo hitstop
-    if (localT < 0.84) return tHitEnd + (tEnd - tHitEnd) * easeOutCubic((localT - 0.73) / 0.11);
+    if (localT < 0.66) {
+      const u = localT / 0.66;
+      // Slight graceful hang near apex (u ≈ 0.48)
+      const shaped = u - 0.05 * Math.sin(u * Math.PI * 2);
+      return (tImp * 0.94) * clamp(shaped, 0, 1);
+    }
+    if (localT < 0.70) return tImp * (0.94 + 0.06 * ((localT - 0.66) / 0.04));
+    if (localT < 0.75) return tImp + (tHitEnd - tImp) * ((localT - 0.70) / 0.05);
+    if (localT < 0.87) return tHitEnd + (tEnd - tHitEnd) * easeOutCubic((localT - 0.75) / 0.12);
     return tEnd;
-  };
-
-  const drawSculptBatch = (gpu, model) => {
-    gl.bindBuffer(gl.ARRAY_BUFFER, gpu.posBuf);
-    gl.vertexAttribPointer(ctx.statueLocs.aPos, 3, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gpu.normBuf);
-    gl.vertexAttribPointer(ctx.statueLocs.aNorm, 3, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gpu.aoBuf);
-    gl.vertexAttribPointer(ctx.statueLocs.aAo, 1, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gpu.matBuf);
-    gl.vertexAttribPointer(ctx.statueLocs.aMat, 1, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gpu.idxBuf);
-    gl.uniformMatrix4fv(ctx.statueLocs.uModel, false, model);
-    gl.drawElements(gl.TRIANGLES, gpu.count, gl.UNSIGNED_SHORT, 0);
   };
 
   const ptPositions = new Float32Array(ctx.MAX_PTS * 3);
@@ -2125,7 +1956,6 @@ export function playCinematicDice3D(opts = {}) {
     lastNow = nowMs;
     const elapsed = nowMs - startMs;
     const sec = elapsed / 1000;
-    const pulse = Math.sin(sec * 1.45) * 0.5 + 0.5;
 
     const inIntro = elapsed < introMs;
     const inFinale = elapsed >= finaleStartMs;
@@ -2137,20 +1967,19 @@ export function playCinematicDice3D(opts = {}) {
     }
 
     if (counterEl) {
-      counterEl.textContent = inIntro ? 'PANTHEON' : (inFinale ? 'TOTAL' : `DIE ${activeIdx + 1} / ${N}`);
+      counterEl.textContent = inIntro ? 'SIMULATION' : (inFinale ? 'TOTAL' : `DIE ${activeIdx + 1} / ${N}`);
     }
 
-    let camEye = [-2.8, 3.4, 2.2];
-    let camTarget = [0, 5.2, -14.5];
-    let fovDeg = 45;
+    let camEye = [-50.0, 12.2, -38.0];
+    let camTarget = [0.0, 5.5, -36.0];
+    let fovDeg = 38;
     let curCutId = inIntro ? 'intro' : (inFinale ? 'finale' : `${activeIdx}_init`);
 
     if (inIntro) {
-      // Shot 0: Arcane Opening Statue Orbit
       const u = easeInOutCubic(clamp(elapsed / Math.max(1, introMs), 0, 1));
-      camEye = lerpVec([-2.8, 3.4, 2.2], [1.8, 4.2, -1.8], u);
-      camTarget = lerpVec([0, 5.0, -14.5], [0, 5.4, -15.5], u);
-      fovDeg = 45;
+      camEye = lerpVec([-54.0, 11.0, -44.0], [-50.0, 11.5, -38.0], u);
+      camTarget = lerpVec([0.0, 5.0, -44.0], [0.0, 5.5, -38.0], u);
+      fovDeg = 38;
     }
 
     const activeShadows = [];
@@ -2170,7 +1999,24 @@ export function playCinematicDice3D(opts = {}) {
       d.pos = [sample.pos[0] * dieScale + d.dockX, sample.pos[1] * dieScale, sample.pos[2] * dieScale + d.dockZ];
       d.quat = sample.quat;
 
-      // Trigger first ground-impact shockwave (k===0) & secondary stone bounces (k>=1)
+      // Emit luminous parabolic wake motes behind active airborne die
+      if (!inFinale && i === activeIdx && localT < 0.70) {
+        wakeTimer += dtSec;
+        if (wakeTimer >= 0.022) {
+          wakeTimer = 0;
+          if (wakeTrail.length >= 160) wakeTrail.shift();
+          wakeTrail.push({
+            x: d.pos[0],
+            y: d.pos[1],
+            z: d.pos[2],
+            age: 0,
+            life: 2.35,
+            size: 28,
+          });
+        }
+      }
+
+      // Trigger first ground-impact shockwave (k===0) & secondary bounces (k>=1)
       for (let k = 0; k < d.sim.impacts.length; k += 1) {
         const imp = d.sim.impacts[k];
         if (!d.impactFired[k] && tSim >= imp.tSim) {
@@ -2188,59 +2034,38 @@ export function playCinematicDice3D(opts = {}) {
           } else {
             const intensity = clamp(imp.impulse / 3.6, 0.28, 0.95);
             playCinemaDieBounce(intensity, theme?.key);
-            spawnImpactSparks(impW, 10, intensity * 0.7);
+            spawnImpactSparks(impW, 12, intensity * 0.75);
           }
         }
       }
 
       if (!inFinale && i === activeIdx) {
         const sgn = d.sideSign;
-        if (localT < 0.18) {
-          // Cut 1: Wide Monumental Hall Shot ("멀리서 동상들과 함께")
-          curCutId = `${i}_c1`;
-          const u = localT / 0.18;
-          camEye = lerpVec([sgn * 3.8, 3.4, 7.6], [sgn * 2.4, 3.9, 5.8], u);
-          camTarget = [d.pos[0] * 0.45, Math.max(2.6, d.pos[1] * 0.85), d.pos[2] * 0.65 - 2.0];
-          fovDeg = 45;
-        } else if (localT < 0.34) {
-          // Cut 2: Statue Foreground Framing (clear of shoulder clipping!)
-          curCutId = `${i}_c2`;
-          const u = (localT - 0.18) / 0.16;
-          camEye = lerpVec([sgn * 2.3, 2.7, 0.6], [sgn * 1.5, 3.2, -1.0], u);
-          camTarget = lerpVec([-sgn * 2.4, 4.7, -8.8], [d.pos[0], Math.max(2.6, d.pos[1]), d.pos[2]], 0.56);
-          fovDeg = 44;
-        } else if (localT < 0.53) {
-          // Cut 3: Worm's-Eye Backlit Light-Shaft Transit (full die + circular Rose Oculus + god-rays)
-          curCutId = `${i}_c3`;
-          if (!d.slowMoFired) {
+        if (localT < 0.66) {
+          // Camera Cut 1: Far Side Unbroken Parabolic Trajectory Tracking!
+          curCutId = `${i}_side_arc`;
+          const u = localT / 0.66;
+          camEye = [sgn * (50 - u * 4), 11.5 + u * 2.5, -38 + u * 22];
+          camTarget = [d.pos[0] * 0.35, Math.max(4.5, d.pos[1] * 0.62), d.pos[2] * 0.72 - 4.0];
+          fovDeg = 38;
+          if (localT > 0.50 && !d.slowMoFired) {
             d.slowMoFired = true;
             playCinemaSlowMoSwell(theme?.key);
           }
-          const u = (localT - 0.34) / 0.19;
-          camEye = [d.pos[0] - sgn * 2.4, 0.58 + u * 0.25, d.pos[2] + 6.5 - u * 0.5];
-          camTarget = [d.pos[0] * 0.72, d.pos[1] + 1.15, d.pos[2] - 2.2];
-          fovDeg = 50;
-        } else if (localT < 0.64) {
-          // Cut 4: Tight Tumbling Close-Up (full beveled die cleanly framed)
-          curCutId = `${i}_c4`;
-          camEye = [d.pos[0] + sgn * 2.65, d.pos[1] + 0.95, d.pos[2] + 3.95];
-          camTarget = [d.pos[0], d.pos[1], d.pos[2]];
-          fovDeg = 38;
-        } else if (localT < 0.84) {
-          // Cut 5: First-Impact Ground Close-Up & Kinetic Shockwave (full die + ripples + 3D wave ring)
-          curCutId = `${i}_c5`;
+        } else if (localT < 0.87) {
+          // Camera Cut 2: Final Close-Up Ground Impact & Concentric Shockwave!
+          curCutId = `${i}_closeup_impact`;
           const imp0 = d.sim.firstImpactPos;
           const impWorld = [imp0[0] * dieScale + d.dockX, 0.28, imp0[2] * dieScale + d.dockZ];
-          const macroEye = [impWorld[0] - sgn * 3.1, 0.98, impWorld[2] + 3.85];
-          const pullEye = [d.pos[0] - sgn * 3.5, 2.55, d.pos[2] + 5.1];
-          const pullU = easeInOutCubic(clamp((localT - 0.72) / 0.12, 0, 1));
+          const macroEye = [impWorld[0] - sgn * 3.1, 1.05, impWorld[2] + 3.9];
+          const pullEye = [d.pos[0] - sgn * 3.6, 2.5, d.pos[2] + 5.2];
+          const pullU = easeInOutCubic(clamp((localT - 0.74) / 0.13, 0, 1));
           camEye = lerpVec(macroEye, pullEye, pullU);
-          camTarget = lerpVec([impWorld[0], 0.62, impWorld[2]], [d.pos[0], Math.max(0.55, d.pos[1] * 0.85), d.pos[2]], pullU);
+          camTarget = lerpVec([impWorld[0], 0.65, impWorld[2]], [d.pos[0], Math.max(0.55, d.pos[1] * 0.85), d.pos[2]], pullU);
           fovDeg = 38 + pullU * 4;
 
-          // Damped impact camera shake right after contact
           const shockAge = Math.max(0, (elapsed - waveStartMs) / 1000);
-          if (waveStartMs > 0 && shockAge < 0.8) {
+          if (waveStartMs > 0 && shockAge < 0.75) {
             const shakeAmp = 0.14 * Math.exp(-shockAge * 7.5);
             const sx = Math.sin(shockAge * 68.0) * shakeAmp;
             const sy = Math.cos(shockAge * 54.0) * shakeAmp * 0.8;
@@ -2248,17 +2073,17 @@ export function playCinematicDice3D(opts = {}) {
             camTarget = [camTarget[0] + sx * 0.5, camTarget[1] + sy * 0.5, camTarget[2]];
           }
         } else {
-          // Cut 6: Overhead Hero Face Reveal
-          curCutId = `${i}_c6`;
-          const u = (localT - 0.84) / 0.16;
-          const off = lerpVec([0.0, 7.6, 3.8], [0.0, 6.9, 3.2], easeOutCubic(u));
+          // Camera Cut 3: Close Hero Face Reveal
+          curCutId = `${i}_hero_reveal`;
+          const u = easeOutCubic(clamp((localT - 0.87) / 0.13, 0, 1));
+          const off = lerpVec([0.0, 6.2, 3.3], [0.0, 5.8, 3.1], u);
           camEye = [d.dockX + off[0], off[1], d.dockZ + off[2]];
-          camTarget = [d.dockX, d.sim.finalPos[1] * dieScale * 0.65, d.dockZ + 0.25];
+          camTarget = [d.dockX, d.sim.finalPos[1] * dieScale * 0.65, d.dockZ + 0.15];
           fovDeg = 40;
         }
       }
 
-      if (localT >= 0.84) {
+      if (localT >= 0.87) {
         if (!d.locked) {
           d.locked = true;
           ringPos = [d.dockX, 0, d.dockZ];
@@ -2266,7 +2091,7 @@ export function playCinematicDice3D(opts = {}) {
           addTallyChip(d);
           playDieStop(i, isCombat, theme?.key);
         }
-        const lockAge = localT - 0.84;
+        const lockAge = localT - 0.87;
         d.flash = Math.max(0, 1 - lockAge / 0.08) * 0.78;
         d.pos = [d.dockX, d.sim.finalPos[1] * dieScale, d.dockZ];
         d.quat = d.sim.finalQuat;
@@ -2279,10 +2104,10 @@ export function playCinematicDice3D(opts = {}) {
 
     if (inFinale) {
       const finAge = (elapsed - finaleStartMs) / 1000;
-      const wideZ = Math.max(9.6, 6.4 + N * 1.5);
-      camEye = [Math.sin(finAge * 0.55) * 2.2, 4.35, wideZ];
-      camTarget = [0, 1.35, -2.4];
-      fovDeg = 44;
+      const wideZ = Math.max(8.8, 5.8 + N * 1.45);
+      camEye = [Math.sin(finAge * 0.45) * 2.1, 3.9, wideZ];
+      camTarget = [0, 1.0, -1.6];
+      fovDeg = 42;
 
       if (!finaleFired) {
         finaleFired = true;
@@ -2320,20 +2145,19 @@ export function playCinematicDice3D(opts = {}) {
     }
     lastCutId = curCutId;
 
-    // Update ambient cathedral dust motes & impact sparks
+    // Update wake trail + impact sparks
     let ptCount = 0;
-    for (const m of motes) {
-      m.x += m.vx * dtSec;
-      m.y += m.vy * dtSec;
-      if (m.y > 10.6) m.y = 0.4;
-      if (m.x > 9.0) m.x = -9.0;
-      if (m.x < -9.0) m.x = 9.0;
+    for (let wi = wakeTrail.length - 1; wi >= 0; wi -= 1) {
+      const wk = wakeTrail[wi];
+      wk.age += dtSec;
+      if (wk.age >= wk.life) { wakeTrail.splice(wi, 1); continue; }
       if (ptCount < ctx.MAX_PTS) {
-        ptPositions[ptCount * 3] = m.x;
-        ptPositions[ptCount * 3 + 1] = m.y;
-        ptPositions[ptCount * 3 + 2] = m.z;
-        ptSizes[ptCount] = m.size;
-        ptAlphas[ptCount] = 0.16 + 0.22 * Math.sin(sec * 1.4 + m.phase);
+        const lifeFrac = 1 - wk.age / wk.life;
+        ptPositions[ptCount * 3] = wk.x;
+        ptPositions[ptCount * 3 + 1] = wk.y;
+        ptPositions[ptCount * 3 + 2] = wk.z;
+        ptSizes[ptCount] = wk.size * (0.4 + 0.6 * lifeFrac);
+        ptAlphas[ptCount] = lifeFrac * 0.78;
         ptCount += 1;
       }
     }
@@ -2341,7 +2165,7 @@ export function playCinematicDice3D(opts = {}) {
       const sp = sparks[si];
       sp.age += dtSec;
       if (sp.age >= sp.life) { sparks.splice(si, 1); continue; }
-      sp.vy -= 4.8 * dtSec; // slightly slower floaty slow-mo debris arc
+      sp.vy -= 5.2 * dtSec;
       sp.x += sp.vx * dtSec;
       sp.y = Math.max(0.03, sp.y + sp.vy * dtSec);
       sp.z += sp.vz * dtSec;
@@ -2350,49 +2174,46 @@ export function playCinematicDice3D(opts = {}) {
         ptPositions[ptCount * 3 + 1] = sp.y;
         ptPositions[ptCount * 3 + 2] = sp.z;
         ptSizes[ptCount] = sp.size * (1 - sp.age / sp.life);
-        ptAlphas[ptCount] = (1 - sp.age / sp.life) * 0.92;
+        ptAlphas[ptCount] = (1 - sp.age / sp.life) * 0.94;
         ptCount += 1;
       }
     }
 
-    // ---- RENDER 3D GOTHIC PANTHEON SCENE ----
+    // ---- RENDER VAST MINIMALIST SIMULATION MAP ----
     const aspect = ctx.canvas.width / Math.max(1, ctx.canvas.height);
-    const vp = mat4Mul(mat4Perspective((fovDeg * Math.PI) / 180, aspect, 0.1, 90), mat4LookAt(camEye, camTarget, [0, 1, 0]));
+    const vp = mat4Mul(mat4Perspective((fovDeg * Math.PI) / 180, aspect, 0.1, 280), mat4LookAt(camEye, camTarget, [0, 1, 0]));
 
     gl.clearColor(FOG_COL[0], FOG_COL[1], FOG_COL[2], 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.disable(gl.BLEND);
     gl.enable(gl.DEPTH_TEST);
+
+    // 1. Sky Dome (behind everything, depth write off)
+    gl.depthMask(false);
+    gl.useProgram(ctx.skyProgram);
+    useAttribLayout(gl, [ctx.skyLocs.aPos]);
+    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.skyGpu.posBuf);
+    gl.vertexAttribPointer(ctx.skyLocs.aPos, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ctx.skyGpu.idxBuf);
+    gl.uniformMatrix4fv(ctx.skyLocs.uVP, false, vp);
+    gl.uniform3f(ctx.skyLocs.uCamPos, camEye[0], camEye[1], camEye[2]);
+    gl.uniform3f(ctx.skyLocs.uHorizonCol, FOG_COL[0], FOG_COL[1], FOG_COL[2]);
+    gl.uniform3f(ctx.skyLocs.uAccent, rimRgb[0], rimRgb[1], rimRgb[2]);
+    gl.drawElements(gl.TRIANGLES, ctx.skyGpu.count, gl.UNSIGNED_SHORT, 0);
     gl.depthMask(true);
 
-    // 1. Opaque: Cathedral Rose Oculus Backdrop Wall
-    gl.useProgram(ctx.wallProgram);
-    useAttribLayout(gl, [ctx.wallLocs.aPos, ctx.wallLocs.aUv]);
-    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.wallPos);
-    gl.vertexAttribPointer(ctx.wallLocs.aPos, 3, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.wallUv);
-    gl.vertexAttribPointer(ctx.wallLocs.aUv, 2, gl.FLOAT, false, 0, 0);
-    gl.uniformMatrix4fv(ctx.wallLocs.uVP, false, vp);
-    gl.uniform1f(ctx.wallLocs.uPulse, pulse);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, wallTex);
-    gl.uniform1i(ctx.wallLocs.uTex, 0);
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
-
-    // 2. Opaque: Honed Dark Marble Floor + Bronze Astrolabe + Multi-Ripple Shockwave
+    // 2. Opaque: Vast Analytical Simulation Grid Floor + Reticle + Shockwave
     gl.useProgram(ctx.floorProgram);
-    useAttribLayout(gl, [ctx.floorLocs.aPos, ctx.floorLocs.aUv]);
+    useAttribLayout(gl, [ctx.floorLocs.aPos]);
     gl.bindBuffer(gl.ARRAY_BUFFER, ctx.floorPos);
     gl.vertexAttribPointer(ctx.floorLocs.aPos, 3, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.floorUv);
-    gl.vertexAttribPointer(ctx.floorLocs.aUv, 2, gl.FLOAT, false, 0, 0);
     gl.uniformMatrix4fv(ctx.floorLocs.uVP, false, vp);
     gl.uniform3f(ctx.floorLocs.uCamPos, camEye[0], camEye[1], camEye[2]);
     gl.uniform3f(ctx.floorLocs.uAccent, rimRgb[0], rimRgb[1], rimRgb[2]);
     gl.uniform3f(ctx.floorLocs.uFogColor, FOG_COL[0], FOG_COL[1], FOG_COL[2]);
     gl.uniform1i(ctx.floorLocs.uCount, Math.min(4, activeShadows.length));
     for (let sIdx = 0; sIdx < 4; sIdx += 1) {
-      const sh = activeShadows[sIdx] || [99, 99, 0, 1];
+      const sh = activeShadows[sIdx] || [999, 999, 0, 1];
       gl.uniform4f(ctx.floorLocs[`uShadow${sIdx}`], sh[0], sh[1], sh[2], sh[3]);
     }
     const waveSec = (elapsed - waveStartMs) / 1000;
@@ -2403,24 +2224,9 @@ export function playCinematicDice3D(opts = {}) {
     gl.uniform1f(ctx.floorLocs.uRingPosX, ringPos[0]);
     gl.uniform1f(ctx.floorLocs.uRingPosZ, ringPos[2]);
     gl.uniform1f(ctx.floorLocs.uRingTime, ringStartMs > 0 ? ringT : -1.0);
-    gl.bindTexture(gl.TEXTURE_2D, marbleTex);
-    gl.uniform1i(ctx.floorLocs.uMarbleTex, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
-    // 3. Opaque: Cathedral Fluted Columns, Gothic Vault Arches & 6 TRPG Class Statues
-    gl.useProgram(ctx.statueProgram);
-    useAttribLayout(gl, [ctx.statueLocs.aPos, ctx.statueLocs.aNorm, ctx.statueLocs.aAo, ctx.statueLocs.aMat]);
-    gl.uniformMatrix4fv(ctx.statueLocs.uVP, false, vp);
-    gl.uniform3f(ctx.statueLocs.uCamPos, camEye[0], camEye[1], camEye[2]);
-    gl.uniform3f(ctx.statueLocs.uAccent, rimRgb[0], rimRgb[1], rimRgb[2]);
-    gl.uniform3f(ctx.statueLocs.uFogColor, FOG_COL[0], FOG_COL[1], FOG_COL[2]);
-    gl.uniform1f(ctx.statueLocs.uTime, sec);
-    drawSculptBatch(ctx.archGpu, ctx.archModel);
-    for (const sEntry of ctx.statueEntries) {
-      drawSculptBatch(sEntry.gpu, sEntry.model);
-    }
-
-    // 4. Opaque: Realistic 3D Dice
+    // 3. Opaque: Soaring 3D Dice
     gl.useProgram(ctx.dieProgram);
     useAttribLayout(gl, [ctx.dieLocs.aPos, ctx.dieLocs.aNorm, ctx.dieLocs.aUv]);
     gl.bindBuffer(gl.ARRAY_BUFFER, glMesh.posBuf);
@@ -2430,7 +2236,6 @@ export function playCinematicDice3D(opts = {}) {
     gl.bindBuffer(gl.ARRAY_BUFFER, glMesh.uvBuf);
     gl.vertexAttribPointer(ctx.dieLocs.aUv, 2, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, glMesh.idxBuf);
-
     gl.uniformMatrix4fv(ctx.dieLocs.uVP, false, vp);
     gl.uniform3f(ctx.dieLocs.uCamPos, camEye[0], camEye[1], camEye[2]);
     gl.uniform3f(ctx.dieLocs.uRimColor, rimRgb[0], rimRgb[1], rimRgb[2]);
@@ -2449,32 +2254,14 @@ export function playCinematicDice3D(opts = {}) {
       gl.drawElements(gl.TRIANGLES, glMesh.count, gl.UNSIGNED_SHORT, 0);
     }
 
-    // ---- TRANSLUCENT ADDITIVE PASSES ----
+    // 4. Additive: 3D Shockwave Collar & Luminous Wake Trail / Impact Sparks
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
     gl.depthMask(false);
 
-    // 5. Additive: Volumetric 3D God-Ray Light Shafts
-    gl.useProgram(ctx.beamProgram);
-    useAttribLayout(gl, [ctx.beamLocs.aPos, ctx.beamLocs.aNorm, ctx.beamLocs.aUv]);
-    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.beamGpu.posBuf);
-    gl.vertexAttribPointer(ctx.beamLocs.aPos, 3, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.beamGpu.normBuf);
-    gl.vertexAttribPointer(ctx.beamLocs.aNorm, 3, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.beamGpu.uvBuf);
-    gl.vertexAttribPointer(ctx.beamLocs.aUv, 2, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ctx.beamGpu.idxBuf);
-    gl.uniformMatrix4fv(ctx.beamLocs.uVP, false, vp);
-    gl.uniform3f(ctx.beamLocs.uCamPos, camEye[0], camEye[1], camEye[2]);
-    gl.uniform3f(ctx.beamLocs.uColor, 1.0, 0.84, 0.50);
-    gl.uniform3f(ctx.beamLocs.uAccent, rimRgb[0], rimRgb[1], rimRgb[2]);
-    gl.uniform1f(ctx.beamLocs.uTime, sec);
-    gl.drawElements(gl.TRIANGLES, ctx.beamGpu.count, gl.UNSIGNED_SHORT, 0);
-
-    // 6. Additive: 3D Expanding Ground-Impact Shockwave Ring Mesh
     const shockProg = (elapsed - shock3DStartMs) / 1150;
     if (shock3DStartMs > 0 && shockProg >= 0 && shockProg < 1.0) {
-      const scXZ = 0.35 + easeOutCubic(shockProg) * 5.45;
+      const scXZ = 0.35 + easeOutCubic(shockProg) * 5.6;
       const scY = 0.55 + Math.sin(shockProg * Math.PI) * 0.95;
       gl.useProgram(ctx.shockProgram);
       useAttribLayout(gl, [ctx.shockLocs.aPos, ctx.shockLocs.aUv]);
@@ -2485,30 +2272,26 @@ export function playCinematicDice3D(opts = {}) {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ctx.shockGpu.idxBuf);
       gl.uniformMatrix4fv(ctx.shockLocs.uModel, false, mat4FromTRS([shock3DPos[0], 0.02, shock3DPos[2]], scXZ, scY, scXZ));
       gl.uniformMatrix4fv(ctx.shockLocs.uVP, false, vp);
-      gl.uniform3f(ctx.shockLocs.uColor, 1.0, 0.88, 0.52);
+      gl.uniform3f(ctx.shockLocs.uColor, 0.90, 0.95, 1.0);
       gl.uniform3f(ctx.shockLocs.uAccent, rimRgb[0], rimRgb[1], rimRgb[2]);
       gl.uniform1f(ctx.shockLocs.uProgress, shockProg);
       gl.drawElements(gl.TRIANGLES, ctx.shockGpu.count, gl.UNSIGNED_SHORT, 0);
     }
 
-    // 7. Additive: Cathedral Dust Motes & Impact Sparks
     if (ptCount > 0) {
       gl.useProgram(ctx.ptProgram);
       useAttribLayout(gl, [ctx.ptLocs.aPos, ctx.ptLocs.aSize, ctx.ptLocs.aAlpha]);
       gl.bindBuffer(gl.ARRAY_BUFFER, ctx.ptPosBuf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, ptPositions.subarray(0, ptCount * 3));
       gl.vertexAttribPointer(ctx.ptLocs.aPos, 3, gl.FLOAT, false, 0, 0);
-
       gl.bindBuffer(gl.ARRAY_BUFFER, ctx.ptSizeBuf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, ptSizes.subarray(0, ptCount));
       gl.vertexAttribPointer(ctx.ptLocs.aSize, 1, gl.FLOAT, false, 0, 0);
-
       gl.bindBuffer(gl.ARRAY_BUFFER, ctx.ptAlphaBuf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, ptAlphas.subarray(0, ptCount));
       gl.vertexAttribPointer(ctx.ptLocs.aAlpha, 1, gl.FLOAT, false, 0, 0);
-
       gl.uniformMatrix4fv(ctx.ptLocs.uVP, false, vp);
-      gl.uniform3f(ctx.ptLocs.uColor, 1.0, 0.84, 0.48);
+      gl.uniform3f(ctx.ptLocs.uColor, rimRgb[0] * 0.65 + 0.35, rimRgb[1] * 0.65 + 0.35, rimRgb[2] * 0.65 + 0.35);
       gl.drawArrays(gl.POINTS, 0, ptCount);
     }
 
@@ -2521,4 +2304,3 @@ export function playCinematicDice3D(opts = {}) {
   rafId = requestAnimationFrame(renderFrame);
   return { cancel: cleanup };
 }
-

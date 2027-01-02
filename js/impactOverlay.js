@@ -4,9 +4,9 @@
 // - Sharp manga-style Critical Cut-in tailored to each stat
 // - Invokes onComplete({ tokenId, isCrit, isCombat, isMonster, outcomeTier, themeKey })
 
-import { playDiceRollStart, playDieStop, playOutcomeSound } from './soundFx.js?v=vtt13';
-import { resolveRollTheme } from './rollThemes.js?v=vtt13';
-import { playCinematicDice3D } from './cinematicDice3D.js?v=vtt13';
+import { playDiceRollStart, playDieStop, playOutcomeSound } from './soundFx.js?v=vtt14';
+import { resolveRollTheme } from './rollThemes.js?v=vtt14';
+import { playCinematicDice3D } from './cinematicDice3D.js?v=vtt14';
 
 function esc(str) {
   return String(str ?? '').replace(/[&<>"']/g, (c) => ({

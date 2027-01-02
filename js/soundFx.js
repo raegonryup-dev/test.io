@@ -1,7 +1,7 @@
 // Web Audio API synthesizer for TRPG VTT dice, sharp combat hits, stat-specific checks
 // (STR/DEX/CON/INT/WIS/CHA/MONSTER), critical cut-in slashes, and token convergence sounds.
 
-import { resolveRollTheme } from './rollThemes.js?v=vtt13';
+import { resolveRollTheme } from './rollThemes.js?v=vtt14';
 
 const SOUND_KEY = 'vtt_sound_enabled_v1';
 
@@ -563,42 +563,37 @@ export function playPingSound() {
   playTone(1318.5, 0.08, 0.24, 'sine', 0.07, 1318.5);
 }
 
-/** Monumental cathedral Pantheon intro: deep organ/brass fifth drone, hall wind sweep, and stat shimmer */
+/** Clean vast minimalist simulation-map horizon intro: soft airy sub-swell & breeze */
 export function playCinemaIntroWhoosh(themeKey = 'DEFAULT') {
   if (!enabled) return;
   const tk = normKey(themeKey);
-  // Deep cathedral fifth drone (A1 + E2 + A2) with slow swell
-  playTone(55, 0.0, 1.38, 'sine', 0.19, 55);
-  playTone(82.41, 0.04, 1.30, 'triangle', 0.085, 82.41);
-  playTone(110, 0.08, 1.24, 'sine', 0.075, 110);
-  // Sweeping vaulted stone hall wind
-  playBladeSweep(0.0, 1.15, 0.075, 180, 960, 260);
-  playNoiseBurst(0.18, 0.95, 0.028, 420, 'bandpass', 1.4);
-  if (tk === 'WIS') {
-    playTone(528, 0.14, 0.95, 'sine', 0.06, 528);
-  } else if (tk === 'INT') {
-    playTone(659.25, 0.14, 0.85, 'sine', 0.055, 1318.5);
+  playTone(65.41, 0.0, 1.05, 'sine', 0.14, 73.42);
+  playTone(130.81, 0.05, 0.95, 'sine', 0.06, 146.83);
+  playBladeSweep(0.0, 0.95, 0.065, 220, 1180, 320);
+  playNoiseBurst(0.08, 0.85, 0.024, 520, 'bandpass', 1.2);
+  if (tk === 'INT') {
+    playTone(659.25, 0.10, 0.72, 'sine', 0.045, 987.77);
+  } else if (tk === 'DEX') {
+    playBladeSweep(0.08, 0.48, 0.065, 1100, 5600, 1400);
   } else if (tk === 'CON') {
-    playTone(164.81, 0.10, 0.95, 'triangle', 0.085, 110);
+    playTone(164.81, 0.08, 0.75, 'triangle', 0.06, 130.81);
   } else if (tk === 'CHA') {
-    playTone(523.25, 0.12, 0.65, 'triangle', 0.06);
-    playTone(783.99, 0.24, 0.78, 'triangle', 0.055);
-  } else if (tk === 'STR' || tk === 'DEX' || tk === 'MONSTER') {
-    playBladeSweep(0.12, 0.55, 0.075, 920, tk === 'DEX' ? 6800 : 4200, 1200);
+    playTone(523.25, 0.10, 0.55, 'triangle', 0.045);
+    playTone(783.99, 0.22, 0.65, 'triangle', 0.04);
+  } else if (tk === 'MONSTER') {
+    playTone(98.0, 0.04, 0.85, 'sawtooth', 0.045, 73.42);
   }
 }
 
-/** Dense resonant marble-stone die bounce impact */
+/** Dense resonant stone/slate die bounce impact */
 export function playCinemaDieBounce(intensity = 1, themeKey = 'DEFAULT') {
   if (!enabled) return;
   const tk = normKey(themeKey);
   const g = Math.max(0.25, Math.min(1.05, Number(intensity) || 1));
-  const stoneFreq = 380 + Math.random() * 140; // 380-520 Hz crisp marble knock
-  // Deep stone slab thud + sharp marble body click
+  const stoneFreq = 380 + Math.random() * 140;
   playTone(95, 0, 0.095, 'sine', 0.16 * g, 42);
   playTone(stoneFreq, 0, 0.058, 'triangle', 0.17 * g, stoneFreq * 0.62);
   playTone(stoneFreq * 2.15, 0.002, 0.036, 'sine', 0.06 * g, stoneFreq * 1.45);
-  // Crisp mineral edge clack
   playNoiseBurst(0, 0.020, 0.12 * g, 3200 + Math.random() * 1600, 'bandpass', 2.4);
   playNoiseBurst(0.002, 0.012, 0.10 * g, 6400, 'highpass', 1.4);
   if (tk === 'INT' || tk === 'WIS') {
@@ -606,18 +601,16 @@ export function playCinemaDieBounce(intensity = 1, themeKey = 'DEFAULT') {
   }
 }
 
-/** Dramatic slow-motion tension riser with heartbeat double-thump (54Hz at 0.0s & 0.26s) */
+/** Dramatic slow-motion tension riser with heartbeat double-thump */
 export function playCinemaSlowMoSwell(themeKey = 'DEFAULT') {
   if (!enabled) return;
   const tk = normKey(themeKey);
-  // Heartbeat double-thump ("lub-dub")
-  playTone(54, 0.0, 0.17, 'sine', 0.23, 36);
+  playTone(54, 0.0, 0.17, 'sine', 0.22, 36);
   playTone(72, 0.0, 0.08, 'triangle', 0.075, 42);
-  playTone(54, 0.26, 0.22, 'sine', 0.21, 34);
+  playTone(54, 0.26, 0.22, 'sine', 0.20, 34);
   playTone(68, 0.26, 0.09, 'triangle', 0.07, 38);
-  // Extended cathedral harmonic tension riser (1.15s)
-  playTone(55, 0.08, 1.15, 'sine', 0.12, 92);
-  playNoiseBurst(0.20, 0.92, 0.032, 340, 'bandpass', 1.5);
+  playTone(55, 0.08, 1.15, 'sine', 0.11, 92);
+  playNoiseBurst(0.20, 0.92, 0.030, 340, 'bandpass', 1.5);
   const pairMap = {
     STR: [196, 392],
     DEX: [440, 880],
@@ -632,17 +625,14 @@ export function playCinemaSlowMoSwell(themeKey = 'DEFAULT') {
   playTone(f0, 0.12, 1.05, 'sine', 0.06, f1);
 }
 
-/** Monumental first ground-impact shockwave: sub drop, marble crack, bronze harmonic ring, pressure whoosh */
+/** Monumental first ground-impact shockwave: sub drop, crack, harmonic ring, air sweep */
 export function playCinemaGroundShockwave(themeKey = 'DEFAULT') {
   if (!enabled) return;
   const tk = normKey(themeKey);
-  // Deep cinematic sub-bass drop (62Hz -> 26Hz)
   playTone(62, 0.0, 0.65, 'sine', 0.25, 26);
   playTone(118, 0.0, 0.22, 'triangle', 0.14, 42);
-  // Sharp marble fracture crack noise bursts
   playNoiseBurst(0.0, 0.045, 0.18, 1600, 'bandpass', 1.8);
   playNoiseBurst(0.008, 0.030, 0.14, 4800, 'highpass', 1.2);
-  // Resonant bronze / cathedral shockwave harmonic ring
   const overtoneMap = {
     STR: 293.66,
     DEX: 523.25,
@@ -657,9 +647,153 @@ export function playCinemaGroundShockwave(themeKey = 'DEFAULT') {
   playTone(220, 0.01, 0.95, 'sine', 0.10, 214);
   playTone(330, 0.02, 0.88, 'triangle', 0.06, 322);
   playTone(ov, 0.03, 0.92, 'sine', 0.055, ov * 0.985);
-  // Expanding air-pressure shockwave whoosh
   playBladeSweep(0.02, 0.68, 0.10, 1100, 320, 140);
 }
+
+/** STR Forge intro: deep furnace rumble + crackling ember pops */
+export function playForgeIntroAmbience() {
+  if (!enabled) return;
+  playTone(52, 0.0, 1.35, 'sine', 0.16, 56);
+  playTone(78, 0.02, 1.25, 'triangle', 0.075, 74);
+  playNoiseBurst(0.0, 1.25, 0.085, 190, 'lowpass', 1.1);
+  playNoiseBurst(0.12, 0.95, 0.045, 420, 'bandpass', 1.3);
+  // Subtle ember crackles
+  playNoiseBurst(0.24, 0.028, 0.06, 3800, 'highpass', 1.6);
+  playNoiseBurst(0.49, 0.022, 0.05, 4600, 'highpass', 1.8);
+  playNoiseBurst(0.76, 0.032, 0.065, 3400, 'bandpass', 2.2);
+}
+
+/** STR Forge hammer wind-up: weapon-enhancement anticipation riser climbing with tier */
+export function playForgeHammerWindup(tier = 1, maxTier = 6) {
+  if (!enabled) return;
+  const norm = Math.max(0, Math.min(1, (tier - 1) / Math.max(1, maxTier - 1)));
+  const baseF = 110 + norm * 165;
+  playTone(baseF, 0.0, 0.44, 'sawtooth', 0.055 + norm * 0.025, baseF * 1.9);
+  playTone(baseF * 1.5, 0.04, 0.40, 'sine', 0.05 + norm * 0.03, baseF * 2.5);
+  playBladeSweep(0.0, 0.45, 0.08 + norm * 0.03, 320 + norm * 260, 1850 + norm * 1200, 620);
+}
+
+/** STR Forge anvil hammer strike: visceral metallic "깡!!" + ascending weapon-enhance chime or quench lock */
+export function playForgeHammerStrike(newVal = 2, maxVal = 6, isUpgrade = true) {
+  if (!enabled) return;
+  const ladder = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
+  const idx = Math.max(0, Math.min(ladder.length - 1, Math.round(newVal) - 1));
+  const tierNorm = Math.max(0, Math.min(1, (newVal - 1) / Math.max(1, maxVal - 1)));
+  const isMax = newVal >= maxVal;
+
+  // Heavy anvil impact thud + sharp forged metallic transient
+  playTone(58, 0.0, 0.28, 'sine', 0.25, 30);
+  playTone(132, 0.0, 0.14, 'triangle', 0.16, 48);
+  playNoiseBurst(0.0, 0.028, 0.22, 2600, 'bandpass', 1.6);
+  playNoiseBurst(0.0, 0.016, 0.18, 6200, 'highpass', 1.2);
+
+  // Inharmonic anvil bell partials ("깡!!")
+  playTone(440, 0.002, 0.52, 'triangle', 0.11, 434);
+  playTone(1185, 0.002, 0.44, 'sine', 0.10, 1172);
+  playTone(2340, 0.003, 0.34, 'sine', 0.07, 2315);
+  playTone(3620, 0.004, 0.22, 'sine', 0.05, 3590);
+
+  if (isUpgrade) {
+    // Heart-pounding ascending weapon-enhancement chime as hammer lifts
+    const chime = ladder[idx];
+    playTone(chime, 0.16, 0.48, 'sine', 0.14 + tierNorm * 0.05, chime * 1.008);
+    playTone(chime * 1.5, 0.19, 0.42, 'triangle', 0.075 + tierNorm * 0.03, chime * 1.5);
+    playNoiseBurst(0.16, 0.18, 0.055, 4200, 'bandpass', 2.0);
+    if (isMax) {
+      // Radiant fifth + octave masterwork enhancement burst
+      playTone(chime * 2.0, 0.22, 0.85, 'sine', 0.11, chime * 2.0);
+      playTone(chime * 1.25, 0.24, 0.78, 'triangle', 0.08, chime * 1.25);
+      playTone(1567.98, 0.28, 0.90, 'sine', 0.09, 1567.98);
+    }
+  } else if (isMax) {
+    // Triumphant masterwork golden anvil bell resonance confirming MAX lock
+    playTone(523.25, 0.14, 1.05, 'sine', 0.11, 523.25);
+    playTone(783.99, 0.17, 1.00, 'triangle', 0.09, 783.99);
+    playTone(1046.5, 0.20, 0.96, 'sine', 0.12, 1046.5);
+    playTone(1567.98, 0.25, 0.95, 'sine', 0.095, 1567.98);
+  } else {
+    // Deeper tempered-iron lock clang + steam quench hiss
+    playTone(295, 0.08, 0.56, 'triangle', 0.14, 286);
+    playTone(790, 0.08, 0.42, 'sine', 0.09, 774);
+    playTone(74, 0.10, 0.34, 'sine', 0.20, 34);
+    playNoiseBurst(0.14, 0.42, 0.11, 2400, 'bandpass', 1.4);
+    playNoiseBurst(0.16, 0.40, 0.09, 4400, 'highpass', 1.2);
+  }
+}
+
+/** WIS Arcane Clock intro: quiet astral void breath + delicate escapement gear click */
+export function playWisClockIntro() {
+  if (!enabled) return;
+  playTone(146.83, 0.0, 0.85, 'sine', 0.08, 164.81);
+  playNoiseBurst(0.0, 0.72, 0.025, 760, 'bandpass', 2.0);
+  playNoiseBurst(0.18, 0.018, 0.08, 5200, 'highpass', 2.2);
+  playTone(1174.66, 0.18, 0.22, 'sine', 0.05, 1174.66);
+}
+
+/** WIS Arcane Clock escalating magic-circle tick ("땅!"): refreshing escapement click + Lydian bell */
+export function playWisClockTick(stepVal = 2, maxVal = 6) {
+  if (!enabled) return;
+  const lydian = [587.33, 659.25, 739.99, 880.0, 987.77, 1174.66];
+  const idx = Math.max(0, Math.min(lydian.length - 1, Math.round(stepVal) - 1));
+  const t = Math.max(0, Math.min(1, (stepVal - 1) / Math.max(1, maxVal - 1)));
+  const bellF = lydian[idx];
+
+  // Tight crisp mechanical escapement click
+  playNoiseBurst(0.0, 0.016, 0.16, 5600, 'highpass', 1.8);
+  playTone(bellF * 2.0, 0.0, 0.032, 'triangle', 0.08, bellF * 1.5);
+
+  // Escalating sub-bass magic pulse ("땅!")
+  playTone(72, 0.0, 0.26 + t * 0.16, 'sine', 0.09 + t * 0.15, 34);
+
+  // Luminous crystalline astral bell
+  playTone(bellF, 0.0, 0.56 + t * 0.28, 'sine', 0.14 + t * 0.07, bellF);
+  playTone(bellF * 1.5, 0.03, 0.44 + t * 0.22, 'triangle', 0.055 + t * 0.045, bellF * 1.5);
+  playTone(bellF * 2.0, 0.07, 0.48 + t * 0.22, 'sine', 0.045 + t * 0.05, bellF * 2.008);
+
+  // Airy ascending magic sweep
+  playBladeSweep(0.01, 0.34 + t * 0.20, 0.05 + t * 0.06, 900 + t * 800, 4600 + t * 2600, 1400);
+
+  if (stepVal >= 4) {
+    // Shimmering crystalline arpeggio burst for high-tier dopamine climb
+    playTone(bellF * 1.25, 0.09, 0.42, 'sine', 0.065, bellF * 1.25);
+    playTone(bellF * 1.875, 0.14, 0.48, 'sine', 0.06, bellF * 1.875);
+  }
+  if (stepVal >= maxVal) {
+    // Full euphoric celestial chord + radiant shimmer tail
+    playTone(587.33, 0.06, 1.15, 'sine', 0.11, 587.33);
+    playTone(739.99, 0.10, 1.10, 'triangle', 0.08, 739.99);
+    playTone(880.0, 0.14, 1.10, 'sine', 0.095, 880.0);
+    playTone(1174.66, 0.18, 1.15, 'sine', 0.11, 1174.66);
+    playTone(1760.0, 0.22, 1.05, 'sine', 0.075, 1760.0);
+  }
+}
+
+/** WIS Arcane Clock fake-advance barrier recoil & lock ("탁!"): stop-clack + 3 spring clicks + seal tone */
+export function playWisClockLockStall(lockedVal = 1, maxVal = 6) {
+  if (!enabled) return;
+  const lydian = [587.33, 659.25, 739.99, 880.0, 987.77, 1174.66];
+  const idx = Math.max(0, Math.min(lydian.length - 1, Math.round(lockedVal) - 1));
+  const lockF = lydian[idx];
+
+  // Crisp metallic-crystal stop clack ("탁!")
+  playTone(1420, 0.0, 0.065, 'triangle', 0.17, 680);
+  playNoiseBurst(0.0, 0.022, 0.18, 4800, 'bandpass', 2.4);
+  playTone(92, 0.0, 0.18, 'sine', 0.18, 44);
+
+  // 3 rapid decaying spring-recoil micro-clicks
+  playNoiseBurst(0.050, 0.014, 0.11, 5400, 'highpass', 2.0);
+  playTone(1240, 0.050, 0.032, 'triangle', 0.09, 980);
+  playNoiseBurst(0.105, 0.012, 0.08, 5100, 'highpass', 2.1);
+  playTone(1080, 0.105, 0.028, 'triangle', 0.065, 920);
+  playNoiseBurst(0.165, 0.010, 0.055, 4800, 'highpass', 2.2);
+  playTone(980, 0.165, 0.025, 'sine', 0.045, 880);
+
+  // Warm confirming harmonic seal tone at the locked pitch
+  playTone(lockF * 0.5, 0.14, 0.85, 'sine', 0.12, lockF * 0.5);
+  playTone(lockF, 0.18, 0.82, 'sine', 0.10 + (lockedVal >= maxVal ? 0.04 : 0), lockF);
+  playTone(lockF * 1.5, 0.24, 0.72, 'triangle', 0.055, lockF * 1.5);
+}
+
 
 
 
