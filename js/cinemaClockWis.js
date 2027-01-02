@@ -34,13 +34,14 @@ function easeInOutCubic(x) {
 
 /**
  * Distributes 1..sides evenly clockwise around the FULL 360-degree circle
- * starting at -PI/2 (12 o'clock). For d6: 1=-90°, 2=-30°, 3=30°, 4=90°, 5=150°, 6=210°.
+ * with max face (e.g. 6) at 12 o'clock (-90°), and 1 at the first step clockwise (-30° for d6).
+ * For d6: 6=-90° (top/start), 1=-30°, 2=30°, 3=90°, 4=150°, 5=210°.
  */
 export function computeWisTickAngles(sides = 6) {
   const n = Math.max(2, Math.round(Number(sides) || 6));
   const out = [];
   for (let v = 1; v <= n; v += 1) {
-    const angle = START_ANGLE + ((v - 1) / n) * FULL_CIRCLE;
+    const angle = START_ANGLE + (v / n) * FULL_CIRCLE;
     out.push({ value: v, angle });
   }
   return out;
@@ -49,8 +50,8 @@ export function computeWisTickAngles(sides = 6) {
 /**
  * Builds deterministic WIS magic-circle clock timeline.
  * Exact 1500ms step interval for sides <= 6 (e.g. d6 / 2d6).
- * Every die performs advance beats 1->2->...->targetVal, followed by a mandatory
- * fake-advance stall beat (+1500ms after reaching targetVal).
+ * Needle starts at the max-face (6) top position (0) and advances 0->1->2->...->targetVal,
+ * followed by a mandatory stall beat (+1500ms after reaching targetVal).
  */
 export function buildWisClockTimeline(diceList = [], sides = 6) {
   const safeList = diceList.length > 0 ? diceList : [{ value: 1, kept: true }];
@@ -69,11 +70,11 @@ export function buildWisClockTimeline(diceList = [], sides = 6) {
     const rawVal = Math.round(Number(safeList[i]?.value) || 1);
     const targetVal = clamp(rawVal, 1, Math.max(maxFace, rawVal));
     const dieStartMs = cursor;
-    const holdAtOneMs = i === 0 ? 850 : 650;
+    const holdAtStartMs = i === 0 ? 850 : 650;
     const beats = [];
 
-    let beatTime = cursor + holdAtOneMs;
-    for (let stepVal = 2; stepVal <= targetVal; stepVal += 1) {
+    let beatTime = cursor + holdAtStartMs;
+    for (let stepVal = 1; stepVal <= targetVal; stepVal += 1) {
       beats.push({
         type: 'advance',
         timeMs: beatTime,
@@ -83,7 +84,7 @@ export function buildWisClockTimeline(diceList = [], sides = 6) {
       beatTime += stepIntervalMs;
     }
 
-    // Mandatory fake-advance barrier recoil & lock ("이동할 것처럼 탁 하고 진동은 하면서 멈추도록 하자")
+    // Mandatory fake-advance barrier recoil & lock (or continuous overdrive spin on max face)
     beats.push({
       type: 'stall',
       timeMs: beatTime,
@@ -123,26 +124,28 @@ export function buildWisClockTimeline(diceList = [], sides = 6) {
  */
 export function sampleWisNeedleState(diePlan, globalMs) {
   const maxFace = Math.max(2, diePlan.sides || 6);
-  const valToAngle = (v) => START_ANGLE + ((clamp(v, 1, maxFace) - 1) / maxFace) * FULL_CIRCLE;
+  const valToAngle = (v) => START_ANGLE + (clamp(v, 0, maxFace) / maxFace) * FULL_CIRCLE;
   const targetAngle = valToAngle(diePlan.targetVal);
 
   if (globalMs < diePlan.startMs) {
     return {
       angle: START_ANGLE,
       litAngle: START_ANGLE + 0.03,
-      activeStepVal: 1,
+      activeStepVal: 0,
       tierNorm: 0,
       phase: 'waiting',
       shakeAmp: 0,
       isStallHit: false,
       stallBurst: 0,
+      isMaxOverdrive: false,
+      overdriveGlow: 0,
     };
   }
 
-  let currentVal = 1;
+  let currentVal = 0;
   let angle = START_ANGLE;
   let litAngle = START_ANGLE + 0.035;
-  let phase = 'hold_one';
+  let phase = 'hold_start';
   let shakeAmp = 0;
   let isStallHit = false;
   let stallBurst = 0;
@@ -157,7 +160,7 @@ export function sampleWisNeedleState(diePlan, globalMs) {
       currentVal = b.toVal;
       const fromA = valToAngle(b.fromVal);
       const toA = valToAngle(b.toVal);
-      const tier = clamp((b.toVal - 1) / Math.max(1, maxFace - 1), 0, 1);
+      const tier = clamp(b.toVal / Math.max(1, maxFace), 0, 1);
       if (dt < 210) {
         const u = dt / 210;
         const eased = easeOutBack(u);
@@ -176,22 +179,21 @@ export function sampleWisNeedleState(diePlan, globalMs) {
     } else if (b.type === 'stall') {
       currentVal = b.toVal;
       if (b.toVal >= maxFace) {
-        // MAX (6) OVERDRIVE: spin super fast around the full circle & illuminate 100% with electric blue glow!
+        // MAX (6) OVERDRIVE: keep spinning fast continuously & illuminate 100% with electric blue glow!
         isStallHit = true;
         isMaxOverdrive = true;
         litAngle = START_ANGLE + FULL_CIRCLE;
+        // Continuous high-speed clockwise spin (~4.2 rev/s, never stops!)
+        angle = targetAngle + (dt / 1000) * FULL_CIRCLE * 4.2;
         if (dt < 900) {
           const u = dt / 900;
-          const eased = easeOutCubic(u);
-          angle = targetAngle + FULL_CIRCLE * 5 * eased; // 5 blazing clockwise revolutions!
           phase = 'overdrive';
-          overdriveGlow = 0.65 + 0.35 * Math.sin(u * Math.PI);
+          overdriveGlow = 0.70 + 0.30 * Math.sin(u * Math.PI);
           shakeAmp = 14.0 * (1 - u * 0.55);
           stallBurst = 1 - u * 0.4;
         } else {
-          angle = targetAngle;
           phase = 'locked';
-          overdriveGlow = 0.85;
+          overdriveGlow = 0.85 + 0.15 * Math.sin((dt / 1000) * 6.0);
           shakeAmp = 0;
           stallBurst = 0;
         }
@@ -721,7 +723,8 @@ export function playArcaneClockWisCutscene(opts = {}) {
         };
       }
       if (inFinale || elapsed >= pl.endMs) {
-        const s = sampleWisNeedleState(pl, pl.endMs);
+        const isMaxRoll = pl.targetVal >= maxFace;
+        const s = sampleWisNeedleState(pl, isMaxRoll ? elapsed : pl.endMs);
         return { ...s, shakeAmp: 0, stallBurst: 0 };
       }
       return sampleWisNeedleState(pl, elapsed);

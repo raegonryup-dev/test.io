@@ -8,7 +8,7 @@ import { buildSessionMarkdown, buildSessionText, downloadTextFile } from './expo
 import { createFirebaseAdapter } from './realtimeFirebase.js?v=vtt14';
 import { createP2PAdapter } from './realtimeP2P.js?v=vtt14';
 import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound, playPingSound } from './soundFx.js?v=vtt14';
-import { enqueueImpactRoll } from './impactOverlay.js?v=vtt16';
+import { enqueueImpactRoll } from './impactOverlay.js?v=vtt17';
 import { resolveRollTheme, getRollTheme } from './rollThemes.js?v=vtt14';
 
 const THEME_KEY = 'vtt_theme_v1';
