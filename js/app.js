@@ -1,15 +1,15 @@
 // Main Application Controller for Web TRPG VTT Platform (Dungeon World + D&D Extensible)
 import { loadRuleset, applyCustomJsonOverride, rebuildRulesetIndexes, formatSigned, dwStatModifier, parsePiercingFromTags, STAT_KEYS } from './rulesLoader.js';
 import { parseCommand, rollExpression, formatRollBreakdown } from './diceEngine.js';
-import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt11';
-import { renderCharacterSheet, createDefaultCharacter } from './sheetManager.js?v=vtt11';
-import { renderMonsterTracker, calculateArmorDamage } from './monsterTracker.js?v=vtt11';
+import { createVttCanvas, compressImageFile } from './vttCanvas.js?v=vtt12';
+import { renderCharacterSheet, createDefaultCharacter } from './sheetManager.js?v=vtt12';
+import { renderMonsterTracker, calculateArmorDamage } from './monsterTracker.js?v=vtt12';
 import { buildSessionMarkdown, buildSessionText, downloadTextFile } from './exporter.js';
-import { createFirebaseAdapter } from './realtimeFirebase.js?v=vtt11';
-import { createP2PAdapter } from './realtimeP2P.js?v=vtt11';
-import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound, playPingSound } from './soundFx.js?v=vtt11';
-import { enqueueImpactRoll } from './impactOverlay.js?v=vtt11';
-import { resolveRollTheme, getRollTheme } from './rollThemes.js?v=vtt11';
+import { createFirebaseAdapter } from './realtimeFirebase.js?v=vtt12';
+import { createP2PAdapter } from './realtimeP2P.js?v=vtt12';
+import { unlockAudio, isSoundEnabled, setSoundEnabled, playMessageRollSound, playTokenAscendSound, playPingSound } from './soundFx.js?v=vtt12';
+import { enqueueImpactRoll } from './impactOverlay.js?v=vtt12';
+import { resolveRollTheme, getRollTheme } from './rollThemes.js?v=vtt12';
 
 const THEME_KEY = 'vtt_theme_v1';
 const NICK_KEY = 'vtt_nick_v1';

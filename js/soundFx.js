@@ -1,7 +1,7 @@
 // Web Audio API synthesizer for TRPG VTT dice, sharp combat hits, stat-specific checks
 // (STR/DEX/CON/INT/WIS/CHA/MONSTER), critical cut-in slashes, and token convergence sounds.
 
-import { resolveRollTheme } from './rollThemes.js?v=vtt11';
+import { resolveRollTheme } from './rollThemes.js?v=vtt12';
 
 const SOUND_KEY = 'vtt_sound_enabled_v1';
 
@@ -563,44 +563,62 @@ export function playPingSound() {
   playTone(1318.5, 0.08, 0.24, 'sine', 0.07, 1318.5);
 }
 
-/** Cinematic letterbox intro whoosh + stat-colored harmonic shimmer */
+/** Cinematic tavern cutscene intro: deep sub-swell, warm hearth crackle, and stat shimmer */
 export function playCinemaIntroWhoosh(themeKey = 'DEFAULT') {
   if (!enabled) return;
   const tk = normKey(themeKey);
-  playTone(62, 0, 0.45, 'sine', 0.18, 96);
-  playBladeSweep(0, 0.42, 0.11, 380, 1400, 520);
+  playTone(54, 0, 0.72, 'sine', 0.20, 88);
+  playBladeSweep(0, 0.56, 0.095, 280, 1280, 420);
+  // Subtle warm hearth fire crackles
+  playNoiseBurst(0.06, 0.028, 0.045, 2400, 'bandpass', 2.6);
+  playNoiseBurst(0.22, 0.022, 0.038, 3200, 'bandpass', 3.0);
+  playNoiseBurst(0.41, 0.030, 0.042, 2100, 'bandpass', 2.4);
+  playNoiseBurst(0.58, 0.024, 0.032, 3600, 'highpass', 1.4);
   if (tk === 'WIS') {
-    playTone(528, 0.06, 0.42, 'sine', 0.065, 528);
+    playTone(528, 0.08, 0.55, 'sine', 0.065, 528);
   } else if (tk === 'INT') {
-    playTone(880, 0.06, 0.38, 'sine', 0.06, 1318.5);
+    playTone(880, 0.08, 0.48, 'sine', 0.06, 1318.5);
   } else if (tk === 'CON') {
-    playTone(185, 0.04, 0.42, 'triangle', 0.09, 130.81);
+    playTone(175, 0.05, 0.50, 'triangle', 0.095, 123.47);
   } else if (tk === 'CHA') {
-    playTone(659.25, 0.04, 0.26, 'triangle', 0.07);
-    playTone(987.77, 0.10, 0.30, 'triangle', 0.06);
+    playTone(659.25, 0.05, 0.34, 'triangle', 0.07);
+    playTone(987.77, 0.14, 0.40, 'triangle', 0.06);
   } else if (tk === 'STR' || tk === 'DEX' || tk === 'MONSTER') {
-    playBladeSweep(0.05, 0.28, 0.09, 1400, tk === 'DEX' ? 8400 : 5400, 1800);
+    playBladeSweep(0.07, 0.34, 0.09, 1350, tk === 'DEX' ? 8200 : 5200, 1600);
   }
 }
 
-/** Realistic tactile die-on-table impact sound scaled by bounce intensity */
+/** Realistic oak-tabletop die impact: hollow wood knock + crisp resin click */
 export function playCinemaDieBounce(intensity = 1, themeKey = 'DEFAULT') {
   if (!enabled) return;
   const tk = normKey(themeKey);
-  const g = Math.max(0.25, Math.min(1.1, Number(intensity) || 1));
-  playNoiseBurst(0, 0.026, 0.12 * g, 1800 + Math.random() * 1600, 'bandpass', 1.8);
-  playTone(280 + Math.random() * 90, 0, 0.055, 'triangle', 0.16 * g, 95);
-  playNoiseBurst(0.002, 0.014, 0.11 * g, 5200, 'highpass', 1.2);
+  const g = Math.max(0.25, Math.min(1.05, Number(intensity) || 1));
+  const oakFreq = 190 + Math.random() * 90; // 190-280 Hz hollow oak resonance
+  // Hollow oak body thud + wood harmonic ring
+  playTone(oakFreq, 0, 0.085, 'triangle', 0.21 * g, oakFreq * 0.46);
+  playTone(oakFreq * 1.92, 0.003, 0.048, 'sine', 0.075 * g, oakFreq * 1.2);
+  // Crisp resin/ivory edge clack
+  playNoiseBurst(0, 0.024, 0.13 * g, 2100 + Math.random() * 1400, 'bandpass', 2.0);
+  playNoiseBurst(0.002, 0.013, 0.11 * g, 5400 + Math.random() * 1200, 'highpass', 1.3);
   if (tk === 'STR' || tk === 'CON' || tk === 'MONSTER') {
-    playTone(115, 0, 0.07, 'sine', 0.12 * g, 48);
+    playTone(108, 0, 0.095, 'sine', 0.14 * g, 46);
+  } else if (tk === 'INT' || tk === 'WIS') {
+    playTone(oakFreq * 3.1, 0.006, 0.06, 'sine', 0.032 * g, oakFreq * 2.8);
   }
 }
 
-/** Bullet-time slow-motion tension riser before winning face settles */
+/** Dramatic slow-motion tension riser with heartbeat double-thump (54Hz at 0.0s & 0.24s) */
 export function playCinemaSlowMoSwell(themeKey = 'DEFAULT') {
   if (!enabled) return;
   const tk = normKey(themeKey);
-  playTone(55, 0, 0.55, 'sine', 0.13, 82);
+  // Heartbeat double-thump ("lub-dub")
+  playTone(54, 0.0, 0.16, 'sine', 0.23, 38);
+  playTone(72, 0.0, 0.08, 'triangle', 0.08, 42);
+  playTone(54, 0.24, 0.20, 'sine', 0.20, 35);
+  playTone(68, 0.24, 0.09, 'triangle', 0.07, 40);
+  // Tension sub riser under the heartbeat
+  playTone(58, 0.08, 0.85, 'sine', 0.11, 92);
+  playNoiseBurst(0.18, 0.65, 0.028, 320, 'bandpass', 1.6);
   const pairMap = {
     STR: [196, 392],
     DEX: [440, 880],
@@ -612,6 +630,7 @@ export function playCinemaSlowMoSwell(themeKey = 'DEFAULT') {
     DEFAULT: [329.63, 493.88],
   };
   const [f0, f1] = pairMap[tk] || pairMap.DEFAULT;
-  playTone(f0, 0.05, 0.50, 'sine', 0.055, f1);
+  playTone(f0, 0.10, 0.80, 'sine', 0.055, f1);
 }
+
 
