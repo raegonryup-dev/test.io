@@ -1,7 +1,7 @@
 // Web Audio API synthesizer for TRPG VTT dice, sharp combat hits, stat-specific checks
 // (STR/DEX/CON/INT/WIS/CHA/MONSTER), critical cut-in slashes, and token convergence sounds.
 
-import { resolveRollTheme } from './rollThemes.js?v=vtt12';
+import { resolveRollTheme } from './rollThemes.js?v=vtt13';
 
 const SOUND_KEY = 'vtt_sound_enabled_v1';
 
@@ -563,62 +563,61 @@ export function playPingSound() {
   playTone(1318.5, 0.08, 0.24, 'sine', 0.07, 1318.5);
 }
 
-/** Cinematic tavern cutscene intro: deep sub-swell, warm hearth crackle, and stat shimmer */
+/** Monumental cathedral Pantheon intro: deep organ/brass fifth drone, hall wind sweep, and stat shimmer */
 export function playCinemaIntroWhoosh(themeKey = 'DEFAULT') {
   if (!enabled) return;
   const tk = normKey(themeKey);
-  playTone(54, 0, 0.72, 'sine', 0.20, 88);
-  playBladeSweep(0, 0.56, 0.095, 280, 1280, 420);
-  // Subtle warm hearth fire crackles
-  playNoiseBurst(0.06, 0.028, 0.045, 2400, 'bandpass', 2.6);
-  playNoiseBurst(0.22, 0.022, 0.038, 3200, 'bandpass', 3.0);
-  playNoiseBurst(0.41, 0.030, 0.042, 2100, 'bandpass', 2.4);
-  playNoiseBurst(0.58, 0.024, 0.032, 3600, 'highpass', 1.4);
+  // Deep cathedral fifth drone (A1 + E2 + A2) with slow swell
+  playTone(55, 0.0, 1.38, 'sine', 0.19, 55);
+  playTone(82.41, 0.04, 1.30, 'triangle', 0.085, 82.41);
+  playTone(110, 0.08, 1.24, 'sine', 0.075, 110);
+  // Sweeping vaulted stone hall wind
+  playBladeSweep(0.0, 1.15, 0.075, 180, 960, 260);
+  playNoiseBurst(0.18, 0.95, 0.028, 420, 'bandpass', 1.4);
   if (tk === 'WIS') {
-    playTone(528, 0.08, 0.55, 'sine', 0.065, 528);
+    playTone(528, 0.14, 0.95, 'sine', 0.06, 528);
   } else if (tk === 'INT') {
-    playTone(880, 0.08, 0.48, 'sine', 0.06, 1318.5);
+    playTone(659.25, 0.14, 0.85, 'sine', 0.055, 1318.5);
   } else if (tk === 'CON') {
-    playTone(175, 0.05, 0.50, 'triangle', 0.095, 123.47);
+    playTone(164.81, 0.10, 0.95, 'triangle', 0.085, 110);
   } else if (tk === 'CHA') {
-    playTone(659.25, 0.05, 0.34, 'triangle', 0.07);
-    playTone(987.77, 0.14, 0.40, 'triangle', 0.06);
+    playTone(523.25, 0.12, 0.65, 'triangle', 0.06);
+    playTone(783.99, 0.24, 0.78, 'triangle', 0.055);
   } else if (tk === 'STR' || tk === 'DEX' || tk === 'MONSTER') {
-    playBladeSweep(0.07, 0.34, 0.09, 1350, tk === 'DEX' ? 8200 : 5200, 1600);
+    playBladeSweep(0.12, 0.55, 0.075, 920, tk === 'DEX' ? 6800 : 4200, 1200);
   }
 }
 
-/** Realistic oak-tabletop die impact: hollow wood knock + crisp resin click */
+/** Dense resonant marble-stone die bounce impact */
 export function playCinemaDieBounce(intensity = 1, themeKey = 'DEFAULT') {
   if (!enabled) return;
   const tk = normKey(themeKey);
   const g = Math.max(0.25, Math.min(1.05, Number(intensity) || 1));
-  const oakFreq = 190 + Math.random() * 90; // 190-280 Hz hollow oak resonance
-  // Hollow oak body thud + wood harmonic ring
-  playTone(oakFreq, 0, 0.085, 'triangle', 0.21 * g, oakFreq * 0.46);
-  playTone(oakFreq * 1.92, 0.003, 0.048, 'sine', 0.075 * g, oakFreq * 1.2);
-  // Crisp resin/ivory edge clack
-  playNoiseBurst(0, 0.024, 0.13 * g, 2100 + Math.random() * 1400, 'bandpass', 2.0);
-  playNoiseBurst(0.002, 0.013, 0.11 * g, 5400 + Math.random() * 1200, 'highpass', 1.3);
-  if (tk === 'STR' || tk === 'CON' || tk === 'MONSTER') {
-    playTone(108, 0, 0.095, 'sine', 0.14 * g, 46);
-  } else if (tk === 'INT' || tk === 'WIS') {
-    playTone(oakFreq * 3.1, 0.006, 0.06, 'sine', 0.032 * g, oakFreq * 2.8);
+  const stoneFreq = 380 + Math.random() * 140; // 380-520 Hz crisp marble knock
+  // Deep stone slab thud + sharp marble body click
+  playTone(95, 0, 0.095, 'sine', 0.16 * g, 42);
+  playTone(stoneFreq, 0, 0.058, 'triangle', 0.17 * g, stoneFreq * 0.62);
+  playTone(stoneFreq * 2.15, 0.002, 0.036, 'sine', 0.06 * g, stoneFreq * 1.45);
+  // Crisp mineral edge clack
+  playNoiseBurst(0, 0.020, 0.12 * g, 3200 + Math.random() * 1600, 'bandpass', 2.4);
+  playNoiseBurst(0.002, 0.012, 0.10 * g, 6400, 'highpass', 1.4);
+  if (tk === 'INT' || tk === 'WIS') {
+    playTone(stoneFreq * 3.4, 0.005, 0.08, 'sine', 0.03 * g, stoneFreq * 3.0);
   }
 }
 
-/** Dramatic slow-motion tension riser with heartbeat double-thump (54Hz at 0.0s & 0.24s) */
+/** Dramatic slow-motion tension riser with heartbeat double-thump (54Hz at 0.0s & 0.26s) */
 export function playCinemaSlowMoSwell(themeKey = 'DEFAULT') {
   if (!enabled) return;
   const tk = normKey(themeKey);
   // Heartbeat double-thump ("lub-dub")
-  playTone(54, 0.0, 0.16, 'sine', 0.23, 38);
-  playTone(72, 0.0, 0.08, 'triangle', 0.08, 42);
-  playTone(54, 0.24, 0.20, 'sine', 0.20, 35);
-  playTone(68, 0.24, 0.09, 'triangle', 0.07, 40);
-  // Tension sub riser under the heartbeat
-  playTone(58, 0.08, 0.85, 'sine', 0.11, 92);
-  playNoiseBurst(0.18, 0.65, 0.028, 320, 'bandpass', 1.6);
+  playTone(54, 0.0, 0.17, 'sine', 0.23, 36);
+  playTone(72, 0.0, 0.08, 'triangle', 0.075, 42);
+  playTone(54, 0.26, 0.22, 'sine', 0.21, 34);
+  playTone(68, 0.26, 0.09, 'triangle', 0.07, 38);
+  // Extended cathedral harmonic tension riser (1.15s)
+  playTone(55, 0.08, 1.15, 'sine', 0.12, 92);
+  playNoiseBurst(0.20, 0.92, 0.032, 340, 'bandpass', 1.5);
   const pairMap = {
     STR: [196, 392],
     DEX: [440, 880],
@@ -630,7 +629,37 @@ export function playCinemaSlowMoSwell(themeKey = 'DEFAULT') {
     DEFAULT: [329.63, 493.88],
   };
   const [f0, f1] = pairMap[tk] || pairMap.DEFAULT;
-  playTone(f0, 0.10, 0.80, 'sine', 0.055, f1);
+  playTone(f0, 0.12, 1.05, 'sine', 0.06, f1);
 }
+
+/** Monumental first ground-impact shockwave: sub drop, marble crack, bronze harmonic ring, pressure whoosh */
+export function playCinemaGroundShockwave(themeKey = 'DEFAULT') {
+  if (!enabled) return;
+  const tk = normKey(themeKey);
+  // Deep cinematic sub-bass drop (62Hz -> 26Hz)
+  playTone(62, 0.0, 0.65, 'sine', 0.25, 26);
+  playTone(118, 0.0, 0.22, 'triangle', 0.14, 42);
+  // Sharp marble fracture crack noise bursts
+  playNoiseBurst(0.0, 0.045, 0.18, 1600, 'bandpass', 1.8);
+  playNoiseBurst(0.008, 0.030, 0.14, 4800, 'highpass', 1.2);
+  // Resonant bronze / cathedral shockwave harmonic ring
+  const overtoneMap = {
+    STR: 293.66,
+    DEX: 523.25,
+    CON: 246.94,
+    INT: 659.25,
+    WIS: 528.0,
+    CHA: 587.33,
+    MONSTER: 196.0,
+    DEFAULT: 440.0,
+  };
+  const ov = overtoneMap[tk] || overtoneMap.DEFAULT;
+  playTone(220, 0.01, 0.95, 'sine', 0.10, 214);
+  playTone(330, 0.02, 0.88, 'triangle', 0.06, 322);
+  playTone(ov, 0.03, 0.92, 'sine', 0.055, ov * 0.985);
+  // Expanding air-pressure shockwave whoosh
+  playBladeSweep(0.02, 0.68, 0.10, 1100, 320, 140);
+}
+
 
 

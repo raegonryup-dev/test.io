@@ -3712,7 +3712,7 @@ textarea { resize: vertical; line-height: 1.4; }
   pointer-events: auto;
   cursor: pointer;
   display: block;
-  background: #060403;
+  background: #05060a;
   opacity: 0;
   transition: opacity 0.28s ease;
 }
@@ -3724,7 +3724,7 @@ textarea { resize: vertical; line-height: 1.4; }
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  background: #060403;
+  background: #05060a;
 }
 .cinema-3d-canvas {
   position: fixed;
@@ -3741,11 +3741,11 @@ textarea { resize: vertical; line-height: 1.4; }
   pointer-events: none;
   background: radial-gradient(
     ellipse 78% 72% at 50% 48%,
-    rgba(0, 0, 0, 0) 42%,
-    rgba(10, 5, 2, 0.42) 74%,
-    rgba(4, 2, 1, 0.86) 100%
+    rgba(0, 0, 0, 0) 40%,
+    rgba(5, 6, 12, 0.45) 74%,
+    rgba(2, 3, 7, 0.88) 100%
   );
-  box-shadow: inset 0 0 90px rgba(0, 0, 0, 0.65);
+  box-shadow: inset 0 0 96px rgba(0, 0, 0, 0.72);
 }
 .cinema-cut-flash {
   position: fixed;
@@ -3755,14 +3755,33 @@ textarea { resize: vertical; line-height: 1.4; }
   opacity: 0;
   background: radial-gradient(
     circle at 50% 46%,
-    rgba(255, 232, 180, 0.68),
-    rgba(255, 194, 108, 0.28) 55%,
-    rgba(255, 255, 255, 0.08) 100%
+    rgba(255, 236, 192, 0.56),
+    rgba(235, 190, 110, 0.22) 55%,
+    rgba(190, 205, 255, 0.06) 100%
   );
-  transition: opacity 0.22s ease-out;
+  transition: opacity 0.24s ease-out;
 }
 .cinema-cut-flash.active {
-  opacity: 0.36;
+  opacity: 0.30;
+  transition: none;
+}
+.cinema-impact-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    circle at 50% 62%,
+    rgba(255, 248, 224, 0.92),
+    rgba(251, 191, 36, 0.42) 38%,
+    rgba(120, 145, 220, 0.10) 72%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  transition: opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.cinema-impact-flash.active {
+  opacity: 0.42;
   transition: none;
 }
 

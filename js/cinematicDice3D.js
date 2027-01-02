@@ -1,17 +1,26 @@
-// Self-contained zero-dependency WebGL 3D Cinematic Tavern Dice Engine (Strong Impact Mode)
+// Self-contained zero-dependency WebGL 3D Arcane-Inspired Pantheon Dice Cutscene Engine
+// - Monumental Gothic Pantheon Hall of 6 sculpted TRPG class statues + volumetric god-rays + Rose Oculus
 // - Exact Power-of-Two (POT) procedural texture atlases so WebGL 1 mipmaps NEVER sample black
-// - Real Newtonian 3D rigid-body physics with floor impulses, Coulomb friction & symmetry remapping
-// - Independent opaque candlelit medieval tavern world (oak planks, backlit hearth window, tankard, candle, dust motes)
-// - 4 dramatic hard camera cuts per die + sweeping master shot finale
+// - Long sweeping parabolic 3D rigid-body physics with k-fold face symmetry & airborne Y-spin ramp
+// - Slow-motion 10s+ alternating multi-camera choreography with extreme first-impact shockwave close-up
 // - Pure math/mesh/physics exports are Node-safe (no DOM access at module top-level)
 
 import {
   playCinemaIntroWhoosh,
   playCinemaDieBounce,
   playCinemaSlowMoSwell,
+  playCinemaGroundShockwave,
   playDieStop,
   playOutcomeSound,
-} from './soundFx.js?v=vtt12';
+} from './soundFx.js?v=vtt13';
+import {
+  buildPantheonStatues,
+  buildCathedralArchitecture,
+  buildLightShafts,
+  buildShockwaveMesh,
+  createMarbleFloorCanvas,
+  createPantheonBackdropCanvas,
+} from './pantheonScene3D.js?v=vtt13';
 
 // ============================================================================
 // PURE 3D MATH & QUATERNION HELPERS (EXPORTED FOR UNIT VERIFICATION)
@@ -533,23 +542,40 @@ function getCollisionHull(mesh) {
   return hull;
 }
 
-function runSinglePhysicsAttempt(mesh, hull, seed, targetYawOffset) {
+function wrapPi(ang) {
+  let a = ang;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function runSinglePhysicsAttempt(mesh, hull, seed, targetYawOffset, sideSign = -1) {
   const rng = makeRng(seed);
   const dt = 1 / 120;
-  const maxSteps = 340;
-  const gravity = -15.5;
+  const maxSteps = 540; // up to 4.5s simulated physics
+  const gravity = -12.2;
   const invM = 1.0;
-  const invI = 1.45; // solid cube/polyhedron approx rotational inertia inverse
-  const restitution = 0.44;
-  const friction = 0.48;
+  const invI = 1.45;
+  const restitution = 0.42;
+  const friction = 0.50;
+  const sgn = sideSign >= 0 ? 1 : -1;
 
-  let pos = [3.1 + (rng() - 0.5) * 0.9, 4.5 + rng() * 0.6, -2.3 + (rng() - 0.5) * 0.8];
-  let vel = [-2.25 + (rng() - 0.5) * 0.65, -0.9 - rng() * 0.6, 1.55 + (rng() - 0.5) * 0.6];
+  // Long soaring parabolic launch down the statue corridor (z ≈ -14.6 -> safely clear of -23.5 back wall)
+  let pos = [
+    sgn * (3.2 + rng() * 0.9),
+    4.6 + rng() * 0.7,
+    -14.6 + (rng() - 0.5) * 0.8,
+  ];
+  let vel = [
+    -sgn * (1.75 + rng() * 0.55),
+    6.3 + rng() * 0.6,
+    7.8 + rng() * 0.8,
+  ];
   let quat = quatFromAxisAngle([rng() - 0.5, rng() - 0.5, rng() - 0.5], rng() * Math.PI * 2);
   let angVel = [
-    (rng() < 0.5 ? -1 : 1) * (5.8 + rng() * 3.8),
-    (rng() < 0.5 ? -1 : 1) * (4.2 + rng() * 3.2),
-    (rng() < 0.5 ? -1 : 1) * (5.4 + rng() * 3.8),
+    (rng() < 0.5 ? -1 : 1) * (4.5 + rng() * 3.0),
+    (rng() < 0.5 ? -1 : 1) * (3.6 + rng() * 2.6),
+    (rng() < 0.5 ? -1 : 1) * (4.2 + rng() * 2.8),
   ];
 
   const frames = [];
@@ -561,15 +587,10 @@ function runSinglePhysicsAttempt(mesh, hull, seed, targetYawOffset) {
     const tSim = step * dt;
     frames.push({ tSim, pos: [pos[0], pos[1], pos[2]], quat: [quat[0], quat[1], quat[2], quat[3]] });
 
-    // Integrate gravity & mild air drag
+    // Integrate gravity
     vel[1] += gravity * dt;
-    vel[0] *= 0.996;
-    vel[1] *= 0.998;
-    vel[2] *= 0.996;
-    angVel[0] *= 0.995;
-    angVel[1] *= 0.995;
-    angVel[2] *= 0.995;
 
+    // Check floor contact before updating position? Integrate first, then resolve floor collision
     pos[0] += vel[0] * dt;
     pos[1] += vel[1] * dt;
     pos[2] += vel[2] * dt;
@@ -580,7 +601,7 @@ function runSinglePhysicsAttempt(mesh, hull, seed, targetYawOffset) {
       quat = quatNormalize(quatMul(dq, quat));
     }
 
-    // Per-vertex rigid-body floor collision against y = 0 oak tabletop
+    // Per-vertex rigid-body floor collision against y = 0 marble floor
     let minY = 0;
     const contacts = [];
     for (let vi = 0; vi < hull.length; vi += 1) {
@@ -593,10 +614,8 @@ function runSinglePhysicsAttempt(mesh, hull, seed, targetYawOffset) {
     }
 
     if (contacts.length > 0) {
-      // Positional depenetration
       pos[1] -= minY;
 
-      // Average contact radius vector for stable multi-point resting
       let maxJn = 0;
       const n = [0, 1, 0];
       const invCount = 1 / contacts.length;
@@ -607,7 +626,7 @@ function runSinglePhysicsAttempt(mesh, hull, seed, targetYawOffset) {
 
         const rCrossN = vCross(r, n);
         const effMassN = invM + invI * vDot(rCrossN, rCrossN);
-        const effE = Math.abs(vn) > 1.15 ? restitution : 0.0;
+        const effE = Math.abs(vn) > 1.1 ? restitution : 0.0;
         const jn = (-(1 + effE) * vn / effMassN) * invCount;
 
         vel[1] += jn * invM;
@@ -638,25 +657,33 @@ function runSinglePhysicsAttempt(mesh, hull, seed, targetYawOffset) {
         }
       }
 
-      // Extra tabletop rolling resistance so dice settle cleanly instead of spinning forever
-      vel[0] *= 0.94;
-      vel[2] *= 0.94;
-      angVel[0] *= 0.93;
-      angVel[1] *= 0.92;
-      angVel[2] *= 0.93;
+      // Strong tabletop rolling resistance so dice settle cleanly after 2-3 bounces
+      vel[0] *= 0.90;
+      vel[2] *= 0.90;
+      angVel[0] *= 0.90;
+      angVel[1] *= 0.89;
+      angVel[2] *= 0.90;
 
-      if (maxJn > 0.35 && tSim - lastImpactT >= 0.08) {
+      if (maxJn > 0.35 && tSim - lastImpactT >= 0.09) {
         lastImpactT = tSim;
         const avgR = contacts.reduce((a, b) => vAdd(a, b), [0, 0, 0]);
         const cPos = [pos[0] + avgR[0] * invCount, 0.04, pos[2] + avgR[2] * invCount];
         impacts.push({ tSim, impulse: maxJn, pos: cPos });
       }
+    } else {
+      // Very light airborne drag so the parabola spans ~15-18 units cleanly
+      vel[0] *= 0.9994;
+      vel[1] *= 0.9994;
+      vel[2] *= 0.9994;
+      angVel[0] *= 0.9985;
+      angVel[1] *= 0.9985;
+      angVel[2] *= 0.9985;
     }
 
-    // Gentle flat-face settling torque when slow near the table so dice rock cleanly onto a flat face
+    // Gentle flat-face settling torque when slow near the floor
     const linSpd = vLen(vel);
     const angSpd = vLen(angVel);
-    if (contacts.length > 0 && linSpd < 1.8 && angSpd < 3.6) {
+    if (contacts.length > 0 && linSpd < 2.2 && angSpd < 4.2) {
       let bestDot = -2;
       let bestFace = mesh.faces[0];
       for (const f of mesh.faces) {
@@ -670,7 +697,7 @@ function runSinglePhysicsAttempt(mesh, hull, seed, targetYawOffset) {
       const axis = vCross(wn, [0, 1, 0]);
       const axisLen = vLen(axis);
       if (axisLen > 1e-4) {
-        const pull = 28.0 * dt * Math.min(1, axisLen * 2.5);
+        const pull = 30.0 * dt * Math.min(1, axisLen * 2.5);
         angVel[0] += (axis[0] / axisLen) * pull;
         angVel[1] += (axis[1] / axisLen) * pull;
         angVel[2] += (axis[2] / axisLen) * pull;
@@ -699,51 +726,79 @@ function runSinglePhysicsAttempt(mesh, hull, seed, targetYawOffset) {
 }
 
 /**
- * Simulates real rigid-body throw, bounces, friction, and settling, then applies exact
- * local symmetry remapping + world-Y yaw alignment so the exact rolled face finishes straight UP.
+ * Simulates a long soaring parabolic rigid-body throw down the statue corridor, then uses
+ * k-fold face symmetry + airborne world-Y spin ramp + pure XZ translation (NO corridor rotation!)
+ * so the die ALWAYS flies straight between the flanking statues and finishes upright on targetValue.
  */
-export function simulateDiePhysics(mesh, targetValue = 1, seed = 42) {
+export function simulateDiePhysics(mesh, targetValue = 1, seed = 42, opts = {}) {
   const hull = getCollisionHull(mesh);
   const numVal = Number(targetValue);
   const fWanted = (Number.isFinite(numVal) && mesh.faces.find((f) => f.value === numVal)) || mesh.faces[0];
+  const sideSign = (opts?.sideSign !== undefined && opts.sideSign >= 0) ? 1 : -1;
 
   let attempt = null;
-  for (let tryIdx = 0; tryIdx < 6; tryIdx += 1) {
+  let bestScore = -1e9;
+  for (let tryIdx = 0; tryIdx < 8; tryIdx += 1) {
     const yawRng = makeRng(seed + tryIdx * 997);
-    const yawOffset = (yawRng() - 0.5) * 0.28; // natural ±8° tabletop rest angle
-    const cand = runSinglePhysicsAttempt(mesh, hull, seed + tryIdx * 7919, yawOffset);
-    attempt = cand;
-    if (cand.bestDot > 0.96) break;
+    const yawOffset = (yawRng() - 0.5) * 0.26; // natural ±7.5° marble altar rest angle
+    const cand = runSinglePhysicsAttempt(mesh, hull, seed + tryIdx * 7919, yawOffset, sideSign);
+    const endP = cand.frames[cand.frames.length - 1].pos;
+    const startP = cand.frames[0].pos;
+    const shiftStartX = startP[0] - endP[0];
+    const shiftStartZ = startP[2] - endP[2];
+    const okCorridor = Math.abs(shiftStartX) <= 4.6 && shiftStartZ <= -10.5 && shiftStartZ >= -20.2;
+    const okSettled = cand.bestDot > 0.96 && cand.impacts.length >= 1;
+    if (okSettled && okCorridor) {
+      attempt = cand;
+      break;
+    }
+    const zPen = Math.max(0, -20.2 - shiftStartZ) + Math.max(0, shiftStartZ + 10.5);
+    const score = (okSettled ? 10 : cand.bestDot * 4) + (okCorridor ? 5 : 0) + (cand.impacts.length > 0 ? 3 : 0) - Math.max(0, Math.abs(shiftStartX) - 4.6) - zPen;
+    if (score > bestScore) {
+      bestScore = score;
+      attempt = cand;
+    }
   }
 
   const { frames, impacts, fLanded, targetYawOffset } = attempt;
   const qBaseLand = faceTargetQuaternion(fLanded, 0);
   const qBaseWant = faceTargetQuaternion(fWanted, 0);
-  // Local body-frame symmetry rotation mapping fWanted onto fLanded's landing orientation
-  const qRemap = quatNormalize(quatMul(quatConjugate(qBaseLand), qBaseWant));
-
   const lastFrame = frames[frames.length - 1];
   const endPos = lastFrame.pos;
-  const qEndRemapped = quatNormalize(quatMul(lastFrame.quat, qRemap));
-  const curUp = rotateVecByQuat(fWanted.up, qEndRemapped);
-  // Desired upright vector points toward camera (-Z), which is atan2(0, -1) = PI
-  const curYaw = Math.atan2(curUp[0], curUp[2]);
-  const deltaYaw = (Math.PI + targetYawOffset) - curYaw;
-  const qYawCorr = quatFromAxisAngle([0, 1, 0], deltaYaw);
+
+  // Choose k-fold face symmetry mapping minimizing airborne world-Y yaw correction
+  const kFold = { 6: 4, 4: 3, 8: 3, 20: 3, 12: 5, 10: 1 }[mesh.sides] || 1;
+  let qRemap = quatNormalize(quatMul(quatConjugate(qBaseLand), qBaseWant));
+  let bestDeltaYaw = 0;
+  let bestAbsYaw = Infinity;
+  for (let m = 0; m < kFold; m += 1) {
+    const symYaw = (m * Math.PI * 2) / kFold;
+    const qBaseLandM = quatNormalize(quatMul(quatFromAxisAngle([0, 1, 0], symYaw), qBaseLand));
+    const qRemapM = quatNormalize(quatMul(quatConjugate(qBaseLandM), qBaseWant));
+    const qEndM = quatNormalize(quatMul(lastFrame.quat, qRemapM));
+    const curUp = rotateVecByQuat(fWanted.up, qEndM);
+    const curYaw = Math.atan2(curUp[0], curUp[2]);
+    const dy = wrapPi((Math.PI + targetYawOffset) - curYaw);
+    if (Math.abs(dy) < bestAbsYaw) {
+      bestAbsYaw = Math.abs(dy);
+      bestDeltaYaw = dy;
+      qRemap = qRemapM;
+    }
+  }
+
   const qFinalExact = faceTargetQuaternion(fWanted, targetYawOffset);
+  const rawFirstBounceT = impacts[0]?.tSim ?? (frames[frames.length - 1].tSim * 0.55);
+  const rampDur = Math.max(0.2, rawFirstBounceT);
 
-  const cosY = Math.cos(deltaYaw);
-  const sinY = Math.sin(deltaYaw);
-  const rotXZ = (px, pz) => {
-    const dx = px - endPos[0];
-    const dz = pz - endPos[2];
-    return [dx * cosY + dz * sinY, -dx * sinY + dz * cosY];
-  };
-
+  // Pure horizontal translation ONLY (preserves straight corridor parabola!)
+  // Airborne world-Y spin ramp preserves every vertex's Y height to machine precision.
   const remappedFrames = frames.map((fr, idx) => {
-    const [rx, rz] = rotXZ(fr.pos[0], fr.pos[2]);
-    let q = quatNormalize(quatMul(qYawCorr, quatMul(fr.quat, qRemap)));
-    // Blend any tiny residual <2° tilt on the final settling frames onto exact flat rest
+    const rx = fr.pos[0] - endPos[0];
+    const rz = fr.pos[2] - endPos[2];
+    const rampFrac = clamp(fr.tSim / rampDur, 0, 1);
+    const qYawRamp = quatFromAxisAngle([0, 1, 0], bestDeltaYaw * rampFrac);
+    let q = quatNormalize(quatMul(qYawRamp, quatMul(fr.quat, qRemap)));
+    // Blend any tiny residual tilt on final settling frames onto exact flat rest
     const tailStart = Math.max(0, frames.length - 18);
     if (idx >= tailStart) {
       const bt = (idx - tailStart) / Math.max(1, frames.length - 1 - tailStart);
@@ -751,7 +806,7 @@ export function simulateDiePhysics(mesh, targetValue = 1, seed = 42) {
     }
     let y = fr.pos[1];
     if (mesh.sides === 4) {
-      // Ensure non-centrosymmetric d4 never clips beneath the oak tabletop when face points up
+      // Ensure non-centrosymmetric d4 never clips beneath the marble floor
       let minHullY = 0;
       for (const hv of hull) {
         const wy = y + rotateVecByQuat(hv, q)[1];
@@ -762,14 +817,16 @@ export function simulateDiePhysics(mesh, targetValue = 1, seed = 42) {
     return { tSim: fr.tSim, pos: [rx, Math.max(0, y), rz], quat: q };
   });
 
-  const remappedImpacts = impacts.map((imp) => {
-    const [rx, rz] = rotXZ(imp.pos[0], imp.pos[2]);
-    return { tSim: imp.tSim, impulse: imp.impulse, pos: [rx, 0.04, rz] };
-  });
+  const remappedImpacts = impacts.map((imp) => ({
+    tSim: imp.tSim,
+    impulse: imp.impulse,
+    pos: [imp.pos[0] - endPos[0], 0.04, imp.pos[2] - endPos[2]],
+  }));
 
-  const totalSimTime = remappedFrames[remappedFrames.length - 1].tSim || 1.8;
-  const firstBounceT = remappedImpacts[0]?.tSim ?? totalSimTime * 0.35;
-  const settleStartT = Math.max(firstBounceT + 0.15, totalSimTime * 0.62);
+  const totalSimTime = remappedFrames[remappedFrames.length - 1].tSim || 2.8;
+  const firstBounceT = remappedImpacts[0]?.tSim ?? totalSimTime * 0.55;
+  const settleStartT = Math.max(firstBounceT + 0.15, totalSimTime * 0.72);
+  const firstImpactPos = remappedImpacts[0]?.pos || [0, 0.04, 0];
 
   return {
     frames: remappedFrames,
@@ -777,6 +834,7 @@ export function simulateDiePhysics(mesh, targetValue = 1, seed = 42) {
     totalSimTime,
     firstBounceT,
     settleStartT,
+    firstImpactPos,
     finalQuat: qFinalExact,
     finalPos: [0, remappedFrames[remappedFrames.length - 1].pos[1], 0],
     targetValue: fWanted.value,
@@ -979,250 +1037,20 @@ function createDieAtlasCanvas(mesh, theme, customOverrideValue = null) {
   return canvas;
 }
 
-// POT 1024x1024 Aged Oak Tavern Tabletop Texture
-function createOakTableCanvas() {
-  const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 1024;
-  const ctx = c.getContext('2d');
-  const rng = makeRng(202701);
-
-  ctx.fillStyle = '#332012';
-  ctx.fillRect(0, 0, 1024, 1024);
-
-  const plankCount = 7;
-  const plankH = 1024 / plankCount;
-  for (let p = 0; p < plankCount; p += 1) {
-    const y0 = p * plankH;
-    const shade = Math.round((rng() - 0.5) * 18);
-    const pg = ctx.createLinearGradient(0, y0, 0, y0 + plankH);
-    pg.addColorStop(0, `rgb(${62 + shade}, ${38 + Math.round(shade * 0.6)}, ${20 + Math.round(shade * 0.4)})`);
-    pg.addColorStop(0.5, `rgb(${84 + shade}, ${52 + Math.round(shade * 0.6)}, ${26 + Math.round(shade * 0.4)})`);
-    pg.addColorStop(1, `rgb(${54 + shade}, ${32 + Math.round(shade * 0.6)}, ${16 + Math.round(shade * 0.4)})`);
-    ctx.fillStyle = pg;
-    ctx.fillRect(0, y0, 1024, plankH);
-
-    // Wood grain fibers
-    for (let g = 0; g < 48; g += 1) {
-      const gy = y0 + rng() * plankH;
-      ctx.strokeStyle = rng() < 0.5 ? 'rgba(28, 15, 6, 0.34)' : 'rgba(138, 92, 48, 0.16)';
-      ctx.lineWidth = 1 + rng() * 2.2;
-      ctx.beginPath();
-      ctx.moveTo(0, gy);
-      ctx.bezierCurveTo(
-        340, gy + (rng() - 0.5) * 14,
-        680, gy + (rng() - 0.5) * 14,
-        1024, gy + (rng() - 0.5) * 10
-      );
-      ctx.stroke();
-    }
-
-    // Subtle knot
-    if (rng() < 0.65) {
-      const kx = 140 + rng() * 740;
-      const ky = y0 + 26 + rng() * (plankH - 52);
-      const kg = ctx.createRadialGradient(kx, ky, 2, kx, ky, 28);
-      kg.addColorStop(0, 'rgba(22, 12, 5, 0.62)');
-      kg.addColorStop(0.5, 'rgba(48, 28, 12, 0.28)');
-      kg.addColorStop(1, 'rgba(48, 28, 12, 0)');
-      ctx.fillStyle = kg;
-      ctx.beginPath();
-      ctx.ellipse(kx, ky, 32, 12, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Plank bevel seam
-    ctx.fillStyle = 'rgba(12, 6, 2, 0.82)';
-    ctx.fillRect(0, y0, 1024, 3);
-    ctx.fillStyle = 'rgba(165, 118, 66, 0.18)';
-    ctx.fillRect(0, y0 + 3, 1024, 2);
-  }
-
-  // Subtle scratches
-  ctx.strokeStyle = 'rgba(190, 145, 92, 0.11)';
-  ctx.lineWidth = 1.2;
-  for (let s = 0; s < 35; s += 1) {
-    const sx = rng() * 1024;
-    const sy = rng() * 1024;
-    const len = 30 + rng() * 90;
-    const ang = (rng() - 0.5) * 0.45;
-    ctx.beginPath();
-    ctx.moveTo(sx, sy);
-    ctx.lineTo(sx + Math.cos(ang) * len, sy + Math.sin(ang) * len);
-    ctx.stroke();
-  }
-
-  return c;
-}
-
-// POT 1024x512 Backlit Medieval Tavern Wall & Arched Hearth-Window Backdrop
-function createTavernBackdropCanvas(theme) {
-  const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 512;
-  const ctx = c.getContext('2d');
-  const pal = THEME_BODY_PALETTES[theme?.key] || THEME_BODY_PALETTES.DEFAULT;
-
-  // Deep smoky tavern wall gradient
-  const bg = ctx.createRadialGradient(512, 235, 30, 512, 260, 620);
-  bg.addColorStop(0, '#5a3214');
-  bg.addColorStop(0.32, '#2d180b');
-  bg.addColorStop(0.75, '#120a05');
-  bg.addColorStop(1, '#070403');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 1024, 512);
-
-  // Subtle stat-theme atmospheric haze
-  const thGlow = ctx.createRadialGradient(512, 220, 40, 512, 240, 500);
-  thGlow.addColorStop(0, `${pal.edge}44`);
-  thGlow.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = thGlow;
-  ctx.fillRect(0, 0, 1024, 512);
-
-  // Out-of-focus dark timber vertical beams & cross beam
-  ctx.fillStyle = 'rgba(14, 8, 4, 0.85)';
-  [90, 290, 734, 934].forEach((bx) => ctx.fillRect(bx - 24, 0, 48, 512));
-  ctx.fillRect(0, 96, 1024, 34);
-  ctx.fillRect(0, 396, 1024, 42);
-
-  // Arched hearth/leaded tavern window pouring blazing golden-amber backlight (역광)
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(392, 415);
-  ctx.lineTo(392, 210);
-  ctx.arc(512, 210, 120, Math.PI, 0, false);
-  ctx.lineTo(632, 415);
-  ctx.closePath();
-
-  const winGrad = ctx.createRadialGradient(512, 250, 18, 512, 240, 235);
-  winGrad.addColorStop(0, '#fffce6');
-  winGrad.addColorStop(0.32, '#ffd470');
-  winGrad.addColorStop(0.68, '#d97706');
-  winGrad.addColorStop(1, '#7c2d12');
-  ctx.fillStyle = winGrad;
-  ctx.fill();
-
-  // Soft leaded window mullions
-  ctx.strokeStyle = 'rgba(28, 14, 6, 0.72)';
-  ctx.lineWidth = 10;
-  ctx.stroke();
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.moveTo(512, 90);
-  ctx.lineTo(512, 415);
-  ctx.moveTo(452, 105);
-  ctx.lineTo(452, 415);
-  ctx.moveTo(572, 105);
-  ctx.lineTo(572, 415);
-  ctx.moveTo(392, 245);
-  ctx.lineTo(632, 245);
-  ctx.moveTo(392, 330);
-  ctx.lineTo(632, 330);
-  ctx.stroke();
-  ctx.restore();
-
-  // Volumetric golden god-ray shafts radiating forward across the tavern
-  ctx.save();
-  const rayGrad = ctx.createRadialGradient(512, 240, 20, 512, 240, 480);
-  rayGrad.addColorStop(0, 'rgba(255, 224, 130, 0.55)');
-  rayGrad.addColorStop(0.45, 'rgba(245, 158, 11, 0.18)');
-  rayGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = rayGrad;
-  ctx.fillRect(0, 0, 1024, 512);
-  ctx.restore();
-
-  // Soft hanging lantern glow hints on left & right walls
-  [[195, 210], [829, 210]].forEach(([lx, ly]) => {
-    const lg = ctx.createRadialGradient(lx, ly, 4, lx, ly, 95);
-    lg.addColorStop(0, 'rgba(255, 215, 120, 0.55)');
-    lg.addColorStop(0.4, 'rgba(217, 119, 6, 0.18)');
-    lg.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = lg;
-    ctx.beginPath();
-    ctx.arc(lx, ly, 95, 0, Math.PI * 2);
-    ctx.fill();
-  });
-
-  return c;
-}
-
 // ============================================================================
-// PROCEDURAL 3D TAVERN PROPS (ALE TANKARD & CANDLE)
-// ============================================================================
-function buildCylinderMesh(rBot, rTop, height, segs = 20) {
-  const pos = [];
-  const norm = [];
-  const idx = [];
-  for (let i = 0; i <= segs; i += 1) {
-    const ang = (Math.PI * 2 * i) / segs;
-    const ca = Math.cos(ang), sa = Math.sin(ang);
-    pos.push(ca * rBot, 0, sa * rBot);
-    norm.push(ca, 0.08, sa);
-    pos.push(ca * rTop, height, sa * rTop);
-    norm.push(ca, 0.08, sa);
-  }
-  for (let i = 0; i < segs; i += 1) {
-    const a = i * 2;
-    idx.push(a, a + 1, a + 3, a, a + 3, a + 2);
-  }
-  // Top cap
-  const topCenter = pos.length / 3;
-  pos.push(0, height, 0);
-  norm.push(0, 1, 0);
-  for (let i = 0; i <= segs; i += 1) {
-    const ang = (Math.PI * 2 * i) / segs;
-    pos.push(Math.cos(ang) * rTop, height, Math.sin(ang) * rTop);
-    norm.push(0, 1, 0);
-  }
-  for (let i = 0; i < segs; i += 1) {
-    idx.push(topCenter, topCenter + 1 + i + 1, topCenter + 1 + i);
-  }
-  return {
-    positions: new Float32Array(pos),
-    normals: new Float32Array(norm),
-    indices: new Uint16Array(idx),
-  };
-}
-
-function buildFlameMesh(segs = 18, stacks = 8) {
-  const pos = [];
-  const norm = [];
-  const idx = [];
-  for (let s = 0; s <= stacks; s += 1) {
-    const t = s / stacks; // 0 = base, 1 = tip
-    const y = t;
-    // Teardrop profile: swells near bottom-middle, tapers smoothly to a crisp point
-    const r = Math.sin(Math.pow(t, 0.55) * Math.PI) * (1 - 0.18 * t) * 0.62;
-    const ny = Math.cos(Math.pow(t, 0.55) * Math.PI) * -0.35;
-    for (let i = 0; i <= segs; i += 1) {
-      const ang = (Math.PI * 2 * i) / segs;
-      const ca = Math.cos(ang), sa = Math.sin(ang);
-      pos.push(ca * r, y, sa * r);
-      const nl = Math.hypot(ca, ny, sa) || 1;
-      norm.push(ca / nl, ny / nl, sa / nl);
-    }
-  }
-  const stride = segs + 1;
-  for (let s = 0; s < stacks; s += 1) {
-    for (let i = 0; i < segs; i += 1) {
-      const a = s * stride + i;
-      const b = a + 1;
-      const c = a + stride;
-      const d = c + 1;
-      idx.push(a, c, d, a, d, b);
-    }
-  }
-  return {
-    positions: new Float32Array(pos),
-    normals: new Float32Array(norm),
-    indices: new Uint16Array(idx),
-  };
-}
-
-// ============================================================================
-// SINGLETON WEBGL RENDERER (OAK TABLE, BACKLIT WALL, PROPS, DICE, PARTICLES)
+// SINGLETON WEBGL RENDERER (GOTHIC PANTHEON HALL, 6 STATUES, GOD-RAYS, DICE)
 // ============================================================================
 let sharedGL = null;
+const FOG_COL = [0.032, 0.038, 0.062]; // Deep smoky cathedral twilight
+
+// Disable unused vertex attribute indices so WebGL 1 never throws GL_INVALID_OPERATION
+function useAttribLayout(gl, activeList) {
+  const active = new Set(activeList.filter((i) => typeof i === 'number' && i >= 0));
+  for (let i = 0; i < 6; i += 1) {
+    if (active.has(i)) gl.enableVertexAttribArray(i);
+    else gl.disableVertexAttribArray(i);
+  }
+}
 
 const DIE_VS = `
   attribute vec3 aPos;
@@ -1247,9 +1075,10 @@ const DIE_FS = `
   uniform sampler2D uTex;
   uniform vec3 uCamPos;
   uniform vec3 uRimColor;
+  uniform vec3 uFogColor;
   uniform float uDim;
   uniform float uFlash;
-  uniform float uFlicker;
+  uniform float uTime;
   varying vec3 vWorldPos;
   varying vec3 vWorldNorm;
   varying vec2 vUv;
@@ -1258,33 +1087,145 @@ const DIE_FS = `
     vec3 V = normalize(uCamPos - vWorldPos);
     vec3 texCol = texture2D(uTex, vUv).rgb;
 
-    // Dramatic golden tavern backlight (역광) + warm candle key & subtle top fill
-    vec3 backDir = normalize(vec3(0.04, 0.45, -0.92));
+    // Monumental Rose Oculus backlight (warm gold) vs cool cathedral flank fill
+    vec3 backDir = normalize(vec3(0.0, 0.42, -0.92));
     vec3 keyDir = normalize(vec3(0.42, 0.88, 0.52));
-    vec3 topFillDir = normalize(vec3(-0.15, 0.98, 0.14));
+    vec3 coolDir = normalize(vec3(-0.78, 0.35, 0.48));
+    vec3 topFillDir = normalize(vec3(-0.10, 0.99, 0.12));
 
     float luma = dot(texCol, vec3(0.299, 0.587, 0.114));
     float specMask = mix(1.0, 0.18, smoothstep(0.48, 0.88, luma));
-    float rimMask = mix(1.0, 0.30, smoothstep(0.50, 0.90, luma));
+    float rimMask = mix(1.0, 0.32, smoothstep(0.50, 0.90, luma));
+    float flicker = 0.96 + 0.04 * sin(uTime * 3.1);
 
     float diffBack = max(dot(N, backDir), 0.0);
-    float diffKey = max(dot(N, keyDir), 0.0) * (0.94 + uFlicker * 0.10);
+    float diffKey = max(dot(N, keyDir), 0.0) * flicker;
+    float diffCool = max(dot(N, coolDir), 0.0) * 0.28;
     float diffTop = max(dot(N, topFillDir), 0.0) * 0.24;
-    float bounce = max(-N.y, 0.0) * 0.18;
+    float bounce = max(-N.y, 0.0) * 0.16;
 
     vec3 Hkey = normalize(keyDir + V);
-    float specKey = pow(max(dot(N, Hkey), 0.0), 54.0) * 0.52 * specMask;
+    float specKey = pow(max(dot(N, Hkey), 0.0), 56.0) * 0.54 * specMask;
     vec3 Hback = normalize(backDir + V);
-    float specBack = pow(max(dot(N, Hback), 0.0), 26.0) * 0.48 * specMask;
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.8) * rimMask;
+    float specBack = pow(max(dot(N, Hback), 0.0), 22.0) * 0.68 * specMask;
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.4) * rimMask;
+    // Extra backlit rim boost when die crosses between camera and Rose Oculus
+    float backlitAlign = clamp(dot(-V, backDir) * 0.5 + 0.5, 0.0, 1.0);
+    float rimBoost = 0.68 + backlitAlign * 0.62;
 
-    vec3 warmBackCol = mix(vec3(1.0, 0.74, 0.30), uRimColor, 0.32);
-    vec3 lit = texCol * (0.34 + diffKey * 0.66 + diffTop + bounce)
-      + warmBackCol * (diffBack * 0.22 * rimMask + fresnel * 0.72 + specBack * 0.52)
-      + vec3(1.0, 0.95, 0.82) * specKey;
+    vec3 warmBackCol = mix(vec3(1.0, 0.78, 0.36), uRimColor, 0.30);
+    vec3 coolCol = vec3(0.32, 0.48, 0.78);
+    vec3 lit = texCol * (0.34 + diffKey * 0.68 + diffTop + bounce)
+      + texCol * coolCol * diffCool
+      + warmBackCol * (diffBack * 0.26 * rimMask + fresnel * 0.85 * rimBoost + specBack * 0.62)
+      + coolCol * fresnel * 0.22 * (1.0 - backlitAlign * 0.6)
+      + vec3(1.0, 0.96, 0.86) * specKey;
 
     lit += (warmBackCol * 0.42 + vec3(0.28)) * uFlash;
     lit *= uDim;
+
+    float dist = length(uCamPos - vWorldPos);
+    float fog = 1.0 - exp(-pow(dist * 0.022, 1.65));
+    lit = mix(lit, uFogColor, clamp(fog, 0.0, 0.52));
+
+    gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
+  }
+`;
+
+// Arcane Chiaroscuro Sculpted Marble / Antique Bronze / Crystal / Granite Shader
+const STATUE_VS = `
+  attribute vec3 aPos;
+  attribute vec3 aNorm;
+  attribute float aAo;
+  attribute float aMat;
+  uniform mat4 uModel;
+  uniform mat4 uVP;
+  varying vec3 vWorldPos;
+  varying vec3 vWorldNorm;
+  varying float vAo;
+  varying float vMat;
+  void main() {
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vWorldPos = wp.xyz;
+    vWorldNorm = normalize(mat3(uModel) * aNorm);
+    vAo = aAo;
+    vMat = aMat;
+    gl_Position = uVP * wp;
+  }
+`;
+
+const STATUE_FS = `
+  precision mediump float;
+  uniform vec3 uCamPos;
+  uniform vec3 uAccent;
+  uniform vec3 uFogColor;
+  uniform float uTime;
+  varying vec3 vWorldPos;
+  varying vec3 vWorldNorm;
+  varying float vAo;
+  varying float vMat;
+  void main() {
+    vec3 N = normalize(vWorldNorm);
+    vec3 V = normalize(uCamPos - vWorldPos);
+    vec3 p = vWorldPos;
+
+    // Procedural 3D triplanar marble veining + high-frequency weathered carved stone micro-grain
+    float v1 = sin(p.x * 2.4 + sin(p.y * 1.7 + p.z * 2.1) * 1.8);
+    float v2 = sin(p.z * 3.1 - sin(p.y * 2.5 + p.x * 1.4) * 1.3);
+    float vein = smoothstep(0.52, 0.98, abs(v1 * 0.65 + v2 * 0.35));
+    float grain = sin(p.x * 11.0) * sin(p.y * 9.5) * sin(p.z * 10.5);
+    float stoneRough = 0.90 + grain * 0.10;
+
+    // Material classification: 0=marble, 1=antique bronze, 2=arcane crystal, 3=granite arch
+    float isBronze = smoothstep(0.5, 1.0, vMat) * (1.0 - smoothstep(1.1, 1.6, vMat));
+    float isCrystal = smoothstep(1.5, 2.0, vMat) * (1.0 - smoothstep(2.1, 2.6, vMat));
+    float isGranite = smoothstep(2.5, 3.0, vMat);
+
+    vec3 marbleCol = mix(vec3(0.15, 0.16, 0.21), vec3(0.34, 0.32, 0.30), vein * 0.62) * stoneRough;
+    vec3 bronzeCol = mix(vec3(0.46, 0.33, 0.13), vec3(0.84, 0.64, 0.28), 0.32 + 0.32 * sin(p.y * 4.5 + p.x * 3.2)) * (0.94 + grain * 0.06);
+    vec3 graniteCol = mix(vec3(0.09, 0.10, 0.14), vec3(0.18, 0.19, 0.24), vein * 0.48) * stoneRough;
+    vec3 crystalCol = mix(uAccent, vec3(1.0, 0.96, 0.86), 0.35);
+
+    vec3 baseCol = marbleCol;
+    baseCol = mix(baseCol, bronzeCol, isBronze);
+    baseCol = mix(baseCol, graniteCol, isGranite);
+
+    // Signature Arcane chiaroscuro: blazing golden oculus backlight vs cool indigo flank shadow
+    vec3 oculusPos = vec3(0.0, 11.5, -22.0);
+    vec3 backDir = normalize(oculusPos - p);
+    vec3 coolDir = normalize(vec3(p.x >= 0.0 ? 0.88 : -0.88, 0.36, 0.48));
+    vec3 keyDir = normalize(vec3(0.18, 0.82, 0.56));
+
+    float diffBack = max(dot(N, backDir), 0.0);
+    float diffCool = max(dot(N, coolDir), 0.0);
+    float diffKey = max(dot(N, keyDir), 0.0);
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+    float specPow = mix(16.0, 52.0, isBronze);
+    float specAmt = mix(0.12, 0.82, isBronze);
+    vec3 Hback = normalize(backDir + V);
+    float specBack = pow(max(dot(N, Hback), 0.0), specPow) * specAmt;
+    vec3 Hkey = normalize(keyDir + V);
+    float specKey = pow(max(dot(N, Hkey), 0.0), specPow) * specAmt * 0.60;
+
+    float ao = mix(0.14, 1.0, clamp(vAo, 0.0, 1.0));
+    vec3 goldLight = mix(vec3(1.0, 0.78, 0.38), uAccent, 0.22);
+    vec3 coolLight = vec3(0.20, 0.36, 0.68);
+
+    vec3 lit = baseCol * (0.16 + diffKey * 0.40 + diffBack * 0.36) * ao
+      + baseCol * coolLight * (0.34 + diffCool * 0.92) * ao
+      + goldLight * (fresnel * (1.12 + isBronze * 0.48) + specBack + diffBack * 0.14)
+      + mix(coolLight, goldLight, 0.55) * specKey;
+
+    // Luminous pulsing arcane core crystals (Wizard orb, Cleric shield, Ranger arrow, Bard lyre, braziers)
+    float pulse = 0.88 + 0.18 * sin(uTime * 2.8 + p.x);
+    vec3 crystalLit = crystalCol * (1.30 * pulse) + vec3(1.0) * fresnel * 0.65;
+    lit = mix(lit, crystalLit, isCrystal);
+
+    // Subtle distance atmospheric haze into smoky cathedral twilight
+    float dist = length(uCamPos - p);
+    float fog = 1.0 - exp(-pow(dist * 0.024, 1.55));
+    lit = mix(lit, uFogColor, clamp(fog, 0.0, 0.66));
+
     gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
   }
 `;
@@ -1304,63 +1245,123 @@ const FLOOR_VS = `
 
 const FLOOR_FS = `
   precision mediump float;
-  uniform sampler2D uOakTex;
+  uniform sampler2D uMarbleTex;
+  uniform vec3 uCamPos;
   uniform vec3 uAccent;
-  uniform float uFlicker;
+  uniform vec3 uFogColor;
   uniform int uCount;
   uniform vec4 uShadow0;
   uniform vec4 uShadow1;
   uniform vec4 uShadow2;
   uniform vec4 uShadow3;
-  uniform vec3 uRingPos;
+  uniform vec3 uWavePos;
+  uniform float uWaveTime;
+  uniform float uWaveStrength;
+  uniform float uRingPosX;
+  uniform float uRingPosZ;
   uniform float uRingTime;
   varying vec3 vWorldPos;
   varying vec2 vUv;
 
   float dieShadow(vec4 s, vec2 xz) {
     float h = max(0.0, s.z);
-    // Offset shadow slightly toward +Z because blazing backlight sits behind at -Z
-    vec2 sc = s.xy + vec2(-0.08, 0.28 + h * 0.22);
-    float rad = s.w * (1.02 + h * 0.38);
+    // Cast elongated shadow forward (+Z) from blazing Rose Oculus backlight at -Z
+    vec2 sc = s.xy + vec2(0.0, 0.35 + h * 0.24);
+    float rad = s.w * (1.0 + h * 0.35);
     float d = length(xz - sc);
-    float soft = 0.50 + h * 0.55;
-    float strength = clamp(0.76 - h * 0.11, 0.20, 0.76);
-    return (1.0 - smoothstep(rad * 0.32, rad + soft, d)) * strength;
+    float soft = 0.52 + h * 0.62;
+    float strength = clamp(0.80 - h * 0.08, 0.16, 0.80);
+    return (1.0 - smoothstep(rad * 0.30, rad + soft, d)) * strength;
+  }
+
+  float ringBand(float d, float r, float w) {
+    return 1.0 - smoothstep(0.0, w, abs(d - r));
   }
 
   void main() {
     vec2 xz = vWorldPos.xz;
-    vec3 oak = texture2D(uOakTex, vUv).rgb;
+    vec3 marble = texture2D(uMarbleTex, vUv).rgb;
 
-    // Candlelight warm pool around right-back candle (5.6, -3.6)
-    float dCandle = length(xz - vec2(5.6, -3.6));
-    float candlePool = (1.0 - smoothstep(0.6, 8.8, dCandle)) * (0.52 + uFlicker * 0.14);
+    // Analytical antique-bronze Celestial Astrolabe inlaid crisply at (0, 0)
+    float rC = length(xz);
+    float angC = atan(xz.y, xz.x);
+    float inlay = 0.0;
+    inlay = max(inlay, ringBand(rC, 2.85, 0.055));
+    inlay = max(inlay, ringBand(rC, 4.15, 0.075));
+    inlay = max(inlay, ringBand(rC, 4.55, 0.035));
+    inlay = max(inlay, ringBand(rC, 6.20, 0.050));
+    float tickAng = abs(sin(angC * 6.0));
+    if (rC > 4.12 && rC < 4.58 && tickAng < 0.06) inlay = max(inlay, 0.92);
+    float cardRay = min(abs(xz.x), abs(xz.y));
+    if (rC > 2.85 && rC < 6.20 && cardRay < 0.045) inlay = max(inlay, 0.72);
+    float triLine = abs(cos(mod(angC + 1.5708, 2.0944) - 1.0472) * rC - 1.42);
+    if (rC < 2.88 && triLine < 0.038) inlay = max(inlay, 0.65);
 
-    // Blazing golden backlight reflection streak coming from arched window at (0, -9.5)
-    float streakX = exp(-xz.x * xz.x * 0.08);
-    float streakZ = smoothstep(7.0, -7.5, xz.y);
-    float backRefl = streakX * streakZ * 0.62;
+    vec3 bronzeInlay = mix(vec3(0.76, 0.56, 0.24), uAccent, 0.18);
+    vec3 baseFloor = mix(marble, bronzeInlay, inlay * 0.72);
 
-    float centerSpot = 1.0 - smoothstep(1.6, 10.5, length(xz));
-    vec3 col = oak * (0.28 + centerSpot * 0.72 + candlePool * 0.85)
-      + vec3(1.0, 0.76, 0.36) * (backRefl * 0.36 + candlePool * 0.18)
-      + uAccent * (centerSpot * 0.08);
+    // Blazing Rose Oculus specular sheen down the marble corridor
+    float streakX = exp(-xz.x * xz.x * 0.045);
+    float streakZ = smoothstep(10.0, -20.0, xz.y);
+    float oculusRefl = streakX * streakZ * 0.72;
+    float centerAltar = 1.0 - smoothstep(2.0, 12.5, rC);
 
+    vec3 col = baseFloor * (0.28 + centerAltar * 0.65 + oculusRefl * 0.55)
+      + mix(vec3(1.0, 0.78, 0.38), uAccent, 0.20) * (oculusRefl * 0.26 + inlay * centerAltar * 0.18)
+      + vec3(0.16, 0.24, 0.42) * (1.0 - centerAltar) * 0.16;
+
+    // Dynamic ground shadows under soaring/resting dice
     float sh = 0.0;
     if (uCount > 0) sh = max(sh, dieShadow(uShadow0, xz));
     if (uCount > 1) sh = max(sh, dieShadow(uShadow1, xz));
     if (uCount > 2) sh = max(sh, dieShadow(uShadow2, xz));
     if (uCount > 3) sh = max(sh, dieShadow(uShadow3, xz));
-    col *= (1.0 - sh * 0.78);
+    col *= (1.0 - sh * 0.76);
 
-    if (uRingTime > 0.0 && uRingTime < 1.0) {
-      float rr = 0.65 + uRingTime * 3.2;
-      float rd = abs(length(xz - uRingPos.xz) - rr);
-      float ra = (1.0 - smoothstep(0.0, 0.24, rd)) * (1.0 - uRingTime) * 0.95;
-      col += mix(vec3(1.0, 0.85, 0.45), uAccent, 0.5) * ra * 1.35;
+    // Authentic Concentric Kinetic Shockwave + Contact Core Flash + Subtle Hairline Stone Cracks
+    if (uWaveTime > 0.0 && uWaveTime < 1.35) {
+      float wt = uWaveTime;
+      vec2 dVec = xz - uWavePos.xz;
+      float dw = length(dVec);
+      float wAng = atan(dVec.y, dVec.x);
+
+      // Brief glowing impact core right under the striking die edge
+      float coreFlash = exp(-dw * dw * 3.2) * exp(-wt * 5.8);
+
+      // Asymmetric crisp leading kinetic pressure wave (sharp outer cliff + glowing wake)
+      float r1 = 0.22 + wt * 7.2;
+      float wave1 = smoothstep(r1 - 0.65, r1, dw) * (1.0 - smoothstep(r1, r1 + 0.14, dw)) * exp(-wt * 1.35);
+
+      // Secondary harmonic ring & tertiary echo ring
+      float r2 = max(0.0, wt - 0.10) * 5.2;
+      float wave2 = wt > 0.10 ? (1.0 - smoothstep(0.0, 0.20, abs(dw - r2))) * exp(-(wt - 0.10) * 1.85) : 0.0;
+      float r3 = max(0.0, wt - 0.22) * 3.6;
+      float wave3 = wt > 0.22 ? (1.0 - smoothstep(0.0, 0.20, abs(dw - r3))) * exp(-(wt - 0.22) * 2.2) : 0.0;
+
+      // Subtle razor-thin jagged marble stress cracks (0.18 < dw < 2.3, NO central pinwheel!)
+      float crackMask = smoothstep(0.18, 0.36, dw) * (1.0 - smoothstep(1.55, 2.30, dw)) * (1.0 - smoothstep(0.0, 0.60, wt));
+      float ca = pow(abs(sin(wAng * 7.0 + sin(dw * 5.5) * 0.35)), 28.0);
+      float cb = pow(abs(sin(wAng * 11.0 - cos(dw * 4.0) * 0.40)), 28.0);
+      float cracks = (ca + cb) * crackMask * 0.65;
+
+      vec3 coreGold = mix(vec3(1.0, 0.92, 0.62), uAccent, 0.36);
+      vec3 edgeCol = mix(vec3(1.0, 0.74, 0.36), uAccent, 0.58);
+      col += (coreGold * (coreFlash * 1.65 + wave1 * 1.45 + cracks) + edgeCol * (wave2 * 0.92 + wave3 * 0.58)) * uWaveStrength;
     }
 
-    gl_FragColor = vec4(col, 1.0);
+    // Hero settle confirmation ring (Cut 6)
+    if (uRingTime > 0.0 && uRingTime < 1.0) {
+      float rr = 0.65 + uRingTime * 3.1;
+      float rd = abs(length(xz - vec2(uRingPosX, uRingPosZ)) - rr);
+      float ra = (1.0 - smoothstep(0.0, 0.24, rd)) * (1.0 - uRingTime) * 0.95;
+      col += mix(vec3(1.0, 0.85, 0.45), uAccent, 0.45) * ra * 1.25;
+    }
+
+    float dist = length(uCamPos - vWorldPos);
+    float fog = 1.0 - exp(-pow(dist * 0.025, 1.55));
+    col = mix(col, uFogColor, clamp(fog, 0.0, 0.72));
+
+    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
   }
 `;
 
@@ -1378,45 +1379,79 @@ const WALL_VS = `
 const WALL_FS = `
   precision mediump float;
   uniform sampler2D uTex;
-  uniform float uFlicker;
+  uniform float uPulse;
   varying vec2 vUv;
   void main() {
-    vec3 col = texture2D(uTex, vUv).rgb * (0.94 + uFlicker * 0.09);
+    vec3 col = texture2D(uTex, vUv).rgb * (0.94 + uPulse * 0.08);
     gl_FragColor = vec4(col, 1.0);
   }
 `;
 
-const PROP_VS = `
+const BEAM_VS = `
   attribute vec3 aPos;
   attribute vec3 aNorm;
-  uniform mat4 uModel;
+  attribute vec2 aUv;
   uniform mat4 uVP;
   varying vec3 vWorldPos;
   varying vec3 vWorldNorm;
+  varying vec2 vUv;
   void main() {
-    vec4 wp = uModel * vec4(aPos, 1.0);
-    vWorldPos = wp.xyz;
-    vWorldNorm = normalize(mat3(uModel) * aNorm);
-    gl_Position = uVP * wp;
+    vWorldPos = aPos;
+    vWorldNorm = normalize(aNorm);
+    vUv = aUv;
+    gl_Position = uVP * vec4(aPos, 1.0);
   }
 `;
 
-const PROP_FS = `
+const BEAM_FS = `
   precision mediump float;
-  uniform vec3 uBaseCol;
-  uniform vec3 uRimCol;
   uniform vec3 uCamPos;
-  uniform float uEmissive;
+  uniform vec3 uColor;
+  uniform vec3 uAccent;
+  uniform float uTime;
   varying vec3 vWorldPos;
   varying vec3 vWorldNorm;
+  varying vec2 vUv;
   void main() {
-    vec3 N = normalize(vWorldNorm);
     vec3 V = normalize(uCamPos - vWorldPos);
-    vec3 backDir = normalize(vec3(0.0, 0.4, -0.95));
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.5);
-    float diff = max(dot(N, vec3(0.3, 0.9, 0.4)), 0.0) * 0.55 + max(dot(N, backDir), 0.0) * 0.45;
-    vec3 col = uBaseCol * (0.35 + diff + uEmissive) + uRimCol * fresnel * 0.72;
-    gl_FragColor = vec4(col, 1.0);
+    float edgeFade = pow(clamp(sin(vUv.x * 3.14159265), 0.0, 1.0), 2.2);
+    float lenFade = (1.0 - smoothstep(0.0, 0.98, vUv.y)) * smoothstep(0.0, 0.08, vUv.y);
+    float viewFade = pow(abs(dot(normalize(vWorldNorm), V)), 0.65);
+    float streak = 0.78 + 0.22 * sin(vUv.x * 18.0 + uTime * 0.45 + vUv.y * 5.0);
+    float a = edgeFade * lenFade * viewFade * streak * 0.26;
+    if (a < 0.004) discard;
+    vec3 col = mix(uColor, uAccent, 0.16 + vUv.y * 0.14);
+    gl_FragColor = vec4(col, a);
+  }
+`;
+
+const SHOCK_VS = `
+  attribute vec3 aPos;
+  attribute vec2 aUv;
+  uniform mat4 uModel;
+  uniform mat4 uVP;
+  varying vec2 vUv;
+  void main() {
+    vUv = aUv;
+    gl_Position = uVP * uModel * vec4(aPos, 1.0);
+  }
+`;
+
+const SHOCK_FS = `
+  precision mediump float;
+  uniform vec3 uColor;
+  uniform vec3 uAccent;
+  uniform float uProgress;
+  varying vec2 vUv;
+  void main() {
+    // Sharp bright leading crest near v=0.65, fading downward at edges & over time
+    float crest = exp(-pow((vUv.y - 0.66) * 4.2, 2.0));
+    float ripple = 0.78 + 0.22 * sin(vUv.x * 37.7 + uProgress * 12.0);
+    float fade = (1.0 - smoothstep(0.0, 1.0, uProgress));
+    float a = crest * ripple * fade * 0.78;
+    if (a < 0.008) discard;
+    vec3 col = mix(uColor, uAccent, 0.35 + (1.0 - vUv.y) * 0.35);
+    gl_FragColor = vec4(col, a);
   }
 `;
 
@@ -1429,7 +1464,7 @@ const PT_VS = `
   void main() {
     vec4 clip = uVP * vec4(aPos, 1.0);
     gl_Position = clip;
-    gl_PointSize = clamp(aSize / max(1.0, clip.w * 0.25), 1.5, 22.0);
+    gl_PointSize = clamp(aSize / max(1.0, clip.w * 0.24), 1.5, 22.0);
     vAlpha = aAlpha;
   }
 `;
@@ -1502,6 +1537,28 @@ function makeBuf(gl, data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) {
   return b;
 }
 
+function uploadSculptBatch(gl, buffers) {
+  return {
+    posBuf: makeBuf(gl, buffers.positions),
+    normBuf: makeBuf(gl, buffers.normals),
+    aoBuf: makeBuf(gl, buffers.aos),
+    matBuf: makeBuf(gl, buffers.mats),
+    idxBuf: makeBuf(gl, buffers.indices, gl.ELEMENT_ARRAY_BUFFER),
+    count: buffers.indexCount,
+  };
+}
+
+function mat4FromPosRotY(pos, rotY = 0) {
+  const c = Math.cos(rotY);
+  const s = Math.sin(rotY);
+  return new Float32Array([
+    c, 0, -s, 0,
+    0, 1, 0, 0,
+    s, 0, c, 0,
+    pos[0], pos[1], pos[2], 1,
+  ]);
+}
+
 function initSharedGL() {
   if (sharedGL) return sharedGL;
   if (typeof document === 'undefined') return null;
@@ -1512,71 +1569,92 @@ function initSharedGL() {
   if (!gl) return null;
 
   const dieProgram = createProgram(gl, DIE_VS, DIE_FS);
+  const statueProgram = createProgram(gl, STATUE_VS, STATUE_FS);
   const floorProgram = createProgram(gl, FLOOR_VS, FLOOR_FS);
   const wallProgram = createProgram(gl, WALL_VS, WALL_FS);
-  const propProgram = createProgram(gl, PROP_VS, PROP_FS);
+  const beamProgram = createProgram(gl, BEAM_VS, BEAM_FS);
+  const shockProgram = createProgram(gl, SHOCK_VS, SHOCK_FS);
   const ptProgram = createProgram(gl, PT_VS, PT_FS);
-  if (!dieProgram || !floorProgram || !wallProgram || !propProgram || !ptProgram) return null;
+  if (!dieProgram || !statueProgram || !floorProgram || !wallProgram || !beamProgram || !shockProgram || !ptProgram) {
+    return null;
+  }
 
-  // Oak tabletop quad
+  // Grand honed marble floor quad covering entire Pantheon corridor
   const floorPos = makeBuf(gl, new Float32Array([
-    -15, 0, -13,  15, 0, -13,  15, 0, 12,
-    -15, 0, -13,  15, 0, 12,  -15, 0, 12,
+    -24, 0, -26,  24, 0, -26,  24, 0, 16,
+    -24, 0, -26,  24, 0, 16,  -24, 0, 16,
   ]));
   const floorUv = makeBuf(gl, new Float32Array([
-    0, 0,  3, 0,  3, 2.5,
-    0, 0,  3, 2.5,  0, 2.5,
+    0, 0,  8, 0,  8, 7,
+    0, 0,  8, 7,  0, 7,
   ]));
-  const oakTex = uploadAtlasTexture(gl, createOakTableCanvas(), true);
+  const marbleTexCache = new Map();
 
-  // Backlit tavern wall quad
+  // Monumental cathedral Rose Oculus wall quad at z = -23.5 (exact 2:1 = 44x22)
   const wallPos = makeBuf(gl, new Float32Array([
-    -15, -1.2, -9.5,  15, -1.2, -9.5,  15, 11.2, -9.5,
-    -15, -1.2, -9.5,  15, 11.2, -9.5,  -15, 11.2, -9.5,
+    -22, -1.0, -23.5,  22, -1.0, -23.5,  22, 21.0, -23.5,
+    -22, -1.0, -23.5,  22, 21.0, -23.5,  -22, 21.0, -23.5,
   ]));
   const wallUv = makeBuf(gl, new Float32Array([
     0, 1,  1, 1,  1, 0,
     0, 1,  1, 0,  0, 0,
   ]));
 
-  // Reusable cylinder mesh for tankard, iron bands, candle, saucer
-  const cyl = buildCylinderMesh(1.0, 1.0, 1.0, 22);
-  const cylPos = makeBuf(gl, cyl.positions);
-  const cylNorm = makeBuf(gl, cyl.normals);
-  const cylIdx = makeBuf(gl, cyl.indices, gl.ELEMENT_ARRAY_BUFFER);
+  // Upload 6 TRPG class archetype statues + Gothic architecture
+  const statueEntries = buildPantheonStatues().map((s) => ({
+    id: s.id,
+    label: s.label,
+    model: mat4FromPosRotY(s.pos, s.rotY),
+    gpu: uploadSculptBatch(gl, s.buffers),
+  }));
+  const archGpu = uploadSculptBatch(gl, buildCathedralArchitecture());
 
-  // Tapered teardrop mesh for flickering candle flame
-  const flame = buildFlameMesh(18, 8);
-  const flamePos = makeBuf(gl, flame.positions);
-  const flameNorm = makeBuf(gl, flame.normals);
-  const flameIdx = makeBuf(gl, flame.indices, gl.ELEMENT_ARRAY_BUFFER);
+  // Upload 3D volumetric god-ray light shafts
+  const beamCpu = buildLightShafts();
+  const beamGpu = {
+    posBuf: makeBuf(gl, beamCpu.positions),
+    normBuf: makeBuf(gl, beamCpu.normals),
+    uvBuf: makeBuf(gl, beamCpu.uvs),
+    idxBuf: makeBuf(gl, beamCpu.indices, gl.ELEMENT_ARRAY_BUFFER),
+    count: beamCpu.count,
+  };
 
-  const ptPosBuf = makeBuf(gl, new Float32Array(120 * 3), gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
-  const ptSizeBuf = makeBuf(gl, new Float32Array(120), gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
-  const ptAlphaBuf = makeBuf(gl, new Float32Array(120), gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+  // Upload 3D expanding ground-impact shockwave collar mesh
+  const shockCpu = buildShockwaveMesh();
+  const shockGpu = {
+    posBuf: makeBuf(gl, shockCpu.positions),
+    uvBuf: makeBuf(gl, shockCpu.uvs),
+    idxBuf: makeBuf(gl, shockCpu.indices, gl.ELEMENT_ARRAY_BUFFER),
+    count: shockCpu.count,
+  };
+
+  const MAX_PTS = 160;
+  const ptPosBuf = makeBuf(gl, new Float32Array(MAX_PTS * 3), gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+  const ptSizeBuf = makeBuf(gl, new Float32Array(MAX_PTS), gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+  const ptAlphaBuf = makeBuf(gl, new Float32Array(MAX_PTS), gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
 
   sharedGL = {
     canvas,
     gl,
+    MAX_PTS,
     dieProgram,
+    statueProgram,
     floorProgram,
     wallProgram,
-    propProgram,
+    beamProgram,
+    shockProgram,
     ptProgram,
     floorPos,
     floorUv,
-    oakTex,
+    marbleTexCache,
     wallPos,
     wallUv,
     wallTexCache: new Map(),
-    cylPos,
-    cylNorm,
-    cylIdx,
-    cylCount: cyl.indices.length,
-    flamePos,
-    flameNorm,
-    flameIdx,
-    flameCount: flame.indices.length,
+    statueEntries,
+    archGpu,
+    archModel: mat4FromPosRotY([0, 0, 0], 0),
+    beamGpu,
+    shockGpu,
     ptPosBuf,
     ptSizeBuf,
     ptAlphaBuf,
@@ -1590,23 +1668,41 @@ function initSharedGL() {
       uTex: gl.getUniformLocation(dieProgram, 'uTex'),
       uCamPos: gl.getUniformLocation(dieProgram, 'uCamPos'),
       uRimColor: gl.getUniformLocation(dieProgram, 'uRimColor'),
+      uFogColor: gl.getUniformLocation(dieProgram, 'uFogColor'),
       uDim: gl.getUniformLocation(dieProgram, 'uDim'),
       uFlash: gl.getUniformLocation(dieProgram, 'uFlash'),
-      uFlicker: gl.getUniformLocation(dieProgram, 'uFlicker'),
+      uTime: gl.getUniformLocation(dieProgram, 'uTime'),
+    },
+    statueLocs: {
+      aPos: gl.getAttribLocation(statueProgram, 'aPos'),
+      aNorm: gl.getAttribLocation(statueProgram, 'aNorm'),
+      aAo: gl.getAttribLocation(statueProgram, 'aAo'),
+      aMat: gl.getAttribLocation(statueProgram, 'aMat'),
+      uModel: gl.getUniformLocation(statueProgram, 'uModel'),
+      uVP: gl.getUniformLocation(statueProgram, 'uVP'),
+      uCamPos: gl.getUniformLocation(statueProgram, 'uCamPos'),
+      uAccent: gl.getUniformLocation(statueProgram, 'uAccent'),
+      uFogColor: gl.getUniformLocation(statueProgram, 'uFogColor'),
+      uTime: gl.getUniformLocation(statueProgram, 'uTime'),
     },
     floorLocs: {
       aPos: gl.getAttribLocation(floorProgram, 'aPos'),
       aUv: gl.getAttribLocation(floorProgram, 'aUv'),
       uVP: gl.getUniformLocation(floorProgram, 'uVP'),
-      uOakTex: gl.getUniformLocation(floorProgram, 'uOakTex'),
+      uMarbleTex: gl.getUniformLocation(floorProgram, 'uMarbleTex'),
+      uCamPos: gl.getUniformLocation(floorProgram, 'uCamPos'),
       uAccent: gl.getUniformLocation(floorProgram, 'uAccent'),
-      uFlicker: gl.getUniformLocation(floorProgram, 'uFlicker'),
+      uFogColor: gl.getUniformLocation(floorProgram, 'uFogColor'),
       uCount: gl.getUniformLocation(floorProgram, 'uCount'),
       uShadow0: gl.getUniformLocation(floorProgram, 'uShadow0'),
       uShadow1: gl.getUniformLocation(floorProgram, 'uShadow1'),
       uShadow2: gl.getUniformLocation(floorProgram, 'uShadow2'),
       uShadow3: gl.getUniformLocation(floorProgram, 'uShadow3'),
-      uRingPos: gl.getUniformLocation(floorProgram, 'uRingPos'),
+      uWavePos: gl.getUniformLocation(floorProgram, 'uWavePos'),
+      uWaveTime: gl.getUniformLocation(floorProgram, 'uWaveTime'),
+      uWaveStrength: gl.getUniformLocation(floorProgram, 'uWaveStrength'),
+      uRingPosX: gl.getUniformLocation(floorProgram, 'uRingPosX'),
+      uRingPosZ: gl.getUniformLocation(floorProgram, 'uRingPosZ'),
       uRingTime: gl.getUniformLocation(floorProgram, 'uRingTime'),
     },
     wallLocs: {
@@ -1614,17 +1710,26 @@ function initSharedGL() {
       aUv: gl.getAttribLocation(wallProgram, 'aUv'),
       uVP: gl.getUniformLocation(wallProgram, 'uVP'),
       uTex: gl.getUniformLocation(wallProgram, 'uTex'),
-      uFlicker: gl.getUniformLocation(wallProgram, 'uFlicker'),
+      uPulse: gl.getUniformLocation(wallProgram, 'uPulse'),
     },
-    propLocs: {
-      aPos: gl.getAttribLocation(propProgram, 'aPos'),
-      aNorm: gl.getAttribLocation(propProgram, 'aNorm'),
-      uModel: gl.getUniformLocation(propProgram, 'uModel'),
-      uVP: gl.getUniformLocation(propProgram, 'uVP'),
-      uBaseCol: gl.getUniformLocation(propProgram, 'uBaseCol'),
-      uRimCol: gl.getUniformLocation(propProgram, 'uRimCol'),
-      uCamPos: gl.getUniformLocation(propProgram, 'uCamPos'),
-      uEmissive: gl.getUniformLocation(propProgram, 'uEmissive'),
+    beamLocs: {
+      aPos: gl.getAttribLocation(beamProgram, 'aPos'),
+      aNorm: gl.getAttribLocation(beamProgram, 'aNorm'),
+      aUv: gl.getAttribLocation(beamProgram, 'aUv'),
+      uVP: gl.getUniformLocation(beamProgram, 'uVP'),
+      uCamPos: gl.getUniformLocation(beamProgram, 'uCamPos'),
+      uColor: gl.getUniformLocation(beamProgram, 'uColor'),
+      uAccent: gl.getUniformLocation(beamProgram, 'uAccent'),
+      uTime: gl.getUniformLocation(beamProgram, 'uTime'),
+    },
+    shockLocs: {
+      aPos: gl.getAttribLocation(shockProgram, 'aPos'),
+      aUv: gl.getAttribLocation(shockProgram, 'aUv'),
+      uModel: gl.getUniformLocation(shockProgram, 'uModel'),
+      uVP: gl.getUniformLocation(shockProgram, 'uVP'),
+      uColor: gl.getUniformLocation(shockProgram, 'uColor'),
+      uAccent: gl.getUniformLocation(shockProgram, 'uAccent'),
+      uProgress: gl.getUniformLocation(shockProgram, 'uProgress'),
     },
     ptLocs: {
       aPos: gl.getAttribLocation(ptProgram, 'aPos'),
@@ -1637,10 +1742,18 @@ function initSharedGL() {
   return sharedGL;
 }
 
+function getOrBuildMarbleTex(ctx, theme) {
+  const key = theme?.key || 'DEFAULT';
+  if (ctx.marbleTexCache.has(key)) return ctx.marbleTexCache.get(key);
+  const tex = uploadAtlasTexture(ctx.gl, createMarbleFloorCanvas(theme), true);
+  ctx.marbleTexCache.set(key, tex);
+  return tex;
+}
+
 function getOrBuildWallTex(ctx, theme) {
   const key = theme?.key || 'DEFAULT';
   if (ctx.wallTexCache.has(key)) return ctx.wallTexCache.get(key);
-  const tex = uploadAtlasTexture(ctx.gl, createTavernBackdropCanvas(theme), false);
+  const tex = uploadAtlasTexture(ctx.gl, createPantheonBackdropCanvas(theme), false);
   ctx.wallTexCache.set(key, tex);
   return tex;
 }
@@ -1705,7 +1818,7 @@ function buildCritEmblemHtml(style) {
 }
 
 // ============================================================================
-// MULTI-CAMERA TAVERN CUTSCENE ORCHESTRATOR
+// 10s+ ARCANE-INSPIRED MULTI-CAMERA PANTHEON CUTSCENE ORCHESTRATOR
 // ============================================================================
 export function playCinematicDice3D(opts = {}) {
   const ctx = initSharedGL();
@@ -1737,10 +1850,11 @@ export function playCinematicDice3D(opts = {}) {
   const isCustomFace = !([4, 6, 8, 10, 12, 20].includes(Number(sides)));
   const glMesh = getOrBuildGLMesh(ctx, effSides);
   const wallTex = getOrBuildWallTex(ctx, theme);
+  const marbleTex = getOrBuildMarbleTex(ctx, theme);
   const { gl } = ctx;
   const rimRgb = hexToRgbNorm(theme?.primary || '#f6cf6b');
 
-  // Overlay DOM (100% opaque independent tavern backdrop)
+  // Overlay DOM (100% opaque cathedral obsidian backdrop)
   const overlay = document.createElement('div');
   overlay.className = [
     'impact-overlay',
@@ -1757,12 +1871,13 @@ export function playCinematicDice3D(opts = {}) {
     <div class="cinema-stage-wrap" id="cinemaStageWrap"></div>
     <div class="cinema-vignette"></div>
     <div class="cinema-cut-flash" id="cinemaCutFlash"></div>
+    <div class="cinema-impact-flash" id="cinemaImpactFlash"></div>
     <div class="cinema-letterbox top"></div>
     <div class="cinema-hud-top">
       <span class="impact-actor-badge">${esc(badgeText)}</span>
       <span class="impact-actor-name">${esc(actorName)}</span>
       <span class="impact-move-title">${esc(title)}</span>
-      <span class="cinema-die-counter" id="cinemaDieCounter">DIE 1 / ${diceList.length}</span>
+      <span class="cinema-die-counter" id="cinemaDieCounter">PANTHEON</span>
     </div>
     <div class="cinema-hud-bottom">
       <div class="cinema-tally-bar" id="cinemaTallyBar"></div>
@@ -1802,6 +1917,7 @@ export function playCinematicDice3D(opts = {}) {
   const counterEl = overlay.querySelector('#cinemaDieCounter');
   const tallyBar = overlay.querySelector('#cinemaTallyBar');
   const cutFlashEl = overlay.querySelector('#cinemaCutFlash');
+  const impactFlashEl = overlay.querySelector('#cinemaImpactFlash');
   stageWrap.appendChild(ctx.canvas);
 
   const resizeCanvas = () => {
@@ -1815,27 +1931,44 @@ export function playCinematicDice3D(opts = {}) {
   resizeCanvas();
   window.addEventListener('resize', resizeCanvas);
 
-  // Build POT textures
+  // Build POT dice texture atlases
   const ownedTextures = [];
   const sharedTex = isCustomFace ? null : uploadAtlasTexture(gl, createDieAtlasCanvas(glMesh.cpu, theme, null), false);
   if (sharedTex) ownedTextures.push(sharedTex);
 
-  // Pre-simulate rigid-body physics for every die (deterministic & < 20ms total)
+  // Arcane-paced 10s+ cutscene schedule
   const N = Math.max(1, diceList.length);
-  const perDieMs = N <= 2 ? 4600 : 3400;
-  const finaleStartMs = N * perDieMs;
-  const dieScale = N >= 4 ? 0.86 : 0.94;
-  const spacing = N >= 4 ? 2.55 : (N === 3 ? 2.95 : 3.25);
+  const introMs = N === 1 ? 2200 : (N === 2 ? 1800 : 1400);
+  const dieDurations = N === 1
+    ? [9400]
+    : N === 2
+      ? [7200, 5600]
+      : N === 3
+        ? [5600, 4000, 4000]
+        : diceList.map((_, i) => (i === 0 ? 4800 : 3200));
+
+  const dieStartMs = [];
+  let cursor = introMs;
+  for (let i = 0; i < N; i += 1) {
+    dieStartMs.push(cursor);
+    cursor += dieDurations[i];
+  }
+  const finaleStartMs = cursor;
+
+  const dieScale = N >= 4 ? 0.84 : 0.92;
+  const spacing = N >= 4 ? 2.45 : (N === 3 ? 2.85 : 3.2);
   const baseSeed = Math.floor(Date.now() % 100000) + 17;
 
   const dieStates = diceList.map((d, idx) => {
-    const sim = simulateDiePhysics(glMesh.cpu, d.value, baseSeed + idx * 3571);
+    const sideSign = idx % 2 === 0 ? -1 : 1;
+    const sim = simulateDiePhysics(glMesh.cpu, d.value, baseSeed + idx * 3571, { sideSign });
     const tex = isCustomFace ? uploadAtlasTexture(gl, createDieAtlasCanvas(glMesh.cpu, theme, d.value), false) : sharedTex;
     if (isCustomFace && tex) ownedTextures.push(tex);
     const dockX = (idx - (N - 1) * 0.5) * spacing;
     const dockZ = -0.25;
     return {
       idx,
+      sideSign,
       value: d.value,
       kept: d.kept !== false,
       tex,
@@ -1852,39 +1985,44 @@ export function playCinematicDice3D(opts = {}) {
     };
   });
 
-  // Backlit tavern dust motes (75 particles drifting gently through backlight god-rays)
+  // 110 backlit floating gold/ash dust motes suspended in the cathedral god-rays
   const dustRng = makeRng(baseSeed + 888);
-  const motes = Array.from({ length: 75 }, () => ({
-    x: (dustRng() - 0.5) * 12,
-    y: 0.35 + dustRng() * 5.4,
-    z: -7.0 + dustRng() * 9.5,
-    vx: (dustRng() - 0.5) * 0.14,
-    vy: 0.04 + dustRng() * 0.09,
-    size: 5 + dustRng() * 11,
+  const motes = Array.from({ length: 110 }, () => ({
+    x: (dustRng() - 0.5) * 18,
+    y: 0.4 + dustRng() * 10.1,
+    z: -18.0 + dustRng() * 24.0,
+    vx: (dustRng() - 0.5) * 0.16,
+    vy: 0.05 + dustRng() * 0.12,
+    size: 5 + dustRng() * 10,
     phase: dustRng() * Math.PI * 2,
   }));
   const sparks = [];
 
-  const spawnImpactSparks = (pos, strength = 1) => {
+  const spawnImpactSparks = (pos, count = 44, strength = 1.0) => {
     const srng = makeRng(Math.floor(Math.random() * 99999) + 11);
-    const cnt = Math.round(14 + Math.min(8, strength * 4));
-    for (let i = 0; i < cnt; i += 1) {
+    for (let i = 0; i < count; i += 1) {
+      if (sparks.length >= 50) sparks.shift();
       const ang = srng() * Math.PI * 2;
-      const spd = (1.1 + srng() * 2.1) * Math.min(1.4, Math.max(0.6, strength));
+      const spd = (1.6 + srng() * 3.8) * Math.min(1.45, Math.max(0.65, strength));
       sparks.push({
         x: pos[0],
-        y: 0.06,
+        y: 0.08,
         z: pos[2],
         vx: Math.cos(ang) * spd,
-        vy: 1.2 + srng() * 2.0,
+        vy: 1.1 + srng() * 2.8,
         vz: Math.sin(ang) * spd,
         age: 0,
-        life: 0.55 + srng() * 0.35,
-        size: 6 + srng() * 8,
+        life: 0.72 + srng() * 0.65,
+        size: 6 + srng() * 11,
       });
     }
   };
 
+  let wavePos = [0, 0, 0];
+  let waveStartMs = -9999;
+  let waveStrength = 1.0;
+  let shock3DPos = [0, 0, 0];
+  let shock3DStartMs = -9999;
   let ringPos = [0, 0, 0];
   let ringStartMs = -9999;
   let lastCutId = '';
@@ -1905,6 +2043,13 @@ export function playCinematicDice3D(opts = {}) {
     cutFlashEl.classList.add('active');
   };
 
+  const flashImpact = () => {
+    if (!impactFlashEl) return;
+    impactFlashEl.classList.remove('active');
+    void impactFlashEl.offsetWidth;
+    impactFlashEl.classList.add('active');
+  };
+
   const addTallyChip = (die) => {
     if (!tallyBar) return;
     if (tallyBar.children.length > 0) {
@@ -1917,16 +2062,6 @@ export function playCinematicDice3D(opts = {}) {
     chip.className = `cinema-tally-chip${die.kept ? '' : ' dropped'}`;
     chip.textContent = String(die.value);
     tallyBar.appendChild(chip);
-  };
-
-  const drawPropCylinder = (modelMat, baseCol, rimCol, emissive, vp, camEye) => {
-    gl.uniformMatrix4fv(ctx.propLocs.uModel, false, modelMat);
-    gl.uniformMatrix4fv(ctx.propLocs.uVP, false, vp);
-    gl.uniform3f(ctx.propLocs.uBaseCol, baseCol[0], baseCol[1], baseCol[2]);
-    gl.uniform3f(ctx.propLocs.uRimCol, rimCol[0], rimCol[1], rimCol[2]);
-    gl.uniform3f(ctx.propLocs.uCamPos, camEye[0], camEye[1], camEye[2]);
-    gl.uniform1f(ctx.propLocs.uEmissive, emissive);
-    gl.drawElements(gl.TRIANGLES, ctx.cylCount, gl.UNSIGNED_SHORT, 0);
   };
 
   const cleanup = () => {
@@ -1951,21 +2086,38 @@ export function playCinematicDice3D(opts = {}) {
 
   overlay.addEventListener('click', cleanup);
 
-  // Piecewise slow-motion time-dilation curve mapping localT [0..1] -> tSim [0..totalSimTime]
+  // Strictly monotonic time-dilation curve with dramatic first-impact slow-mo hitstop
   const mapLocalTToSim = (localT, sim) => {
-    const t0 = 0;
-    const t1 = sim.firstBounceT;
-    const t2 = sim.settleStartT;
-    const t3 = sim.totalSimTime;
-    if (localT < 0.28) return t0 + (t1 - t0) * (localT / 0.28); // slow-mo backlit drop
-    if (localT < 0.56) return t1 + (t2 - t1) * ((localT - 0.28) / 0.28); // physics bounces
-    if (localT < 0.80) return t2 + (t3 - t2) * easeInOutCubic((localT - 0.56) / 0.24); // bullet-time edge tease
-    return t3;
+    const tImp = Math.max(0.05, Math.min(sim.totalSimTime, sim.firstBounceT));
+    const tHitEnd = Math.min(sim.totalSimTime, tImp + 0.04);
+    const tEnd = sim.totalSimTime;
+    if (localT < 0.18) return (tImp * 0.36) * (localT / 0.18);
+    if (localT < 0.34) return tImp * (0.36 + 0.26 * ((localT - 0.18) / 0.16));
+    if (localT < 0.53) return tImp * (0.62 + 0.22 * ((localT - 0.34) / 0.19));
+    if (localT < 0.64) return tImp * (0.84 + 0.11 * ((localT - 0.53) / 0.11));
+    if (localT < 0.68) return tImp * (0.95 + 0.05 * ((localT - 0.64) / 0.04));
+    if (localT < 0.73) return tImp + (tHitEnd - tImp) * ((localT - 0.68) / 0.05); // Slow-mo hitstop
+    if (localT < 0.84) return tHitEnd + (tEnd - tHitEnd) * easeOutCubic((localT - 0.73) / 0.11);
+    return tEnd;
   };
 
-  const ptPositions = new Float32Array(120 * 3);
-  const ptSizes = new Float32Array(120);
-  const ptAlphas = new Float32Array(120);
+  const drawSculptBatch = (gpu, model) => {
+    gl.bindBuffer(gl.ARRAY_BUFFER, gpu.posBuf);
+    gl.vertexAttribPointer(ctx.statueLocs.aPos, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gpu.normBuf);
+    gl.vertexAttribPointer(ctx.statueLocs.aNorm, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gpu.aoBuf);
+    gl.vertexAttribPointer(ctx.statueLocs.aAo, 1, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gpu.matBuf);
+    gl.vertexAttribPointer(ctx.statueLocs.aMat, 1, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gpu.idxBuf);
+    gl.uniformMatrix4fv(ctx.statueLocs.uModel, false, model);
+    gl.drawElements(gl.TRIANGLES, gpu.count, gl.UNSIGNED_SHORT, 0);
+  };
+
+  const ptPositions = new Float32Array(ctx.MAX_PTS * 3);
+  const ptSizes = new Float32Array(ctx.MAX_PTS);
+  const ptAlphas = new Float32Array(ctx.MAX_PTS);
 
   const renderFrame = (nowMs) => {
     if (finished) return;
@@ -1973,26 +2125,41 @@ export function playCinematicDice3D(opts = {}) {
     lastNow = nowMs;
     const elapsed = nowMs - startMs;
     const sec = elapsed / 1000;
-    const flicker = Math.sin(sec * 11.3) * 0.5 + Math.sin(sec * 23.7) * 0.3 + Math.cos(sec * 7.1) * 0.2;
+    const pulse = Math.sin(sec * 1.45) * 0.5 + 0.5;
 
-    const activeIdx = Math.min(N - 1, Math.floor(elapsed / perDieMs));
+    const inIntro = elapsed < introMs;
     const inFinale = elapsed >= finaleStartMs;
-
-    if (counterEl) {
-      counterEl.textContent = inFinale ? 'TOTAL' : `DIE ${activeIdx + 1} / ${N}`;
+    let activeIdx = 0;
+    if (!inIntro && !inFinale) {
+      for (let i = 0; i < N; i += 1) {
+        if (elapsed >= dieStartMs[i]) activeIdx = i;
+      }
     }
 
-    let camEye = [0, 4.2, 5.4];
-    let camTarget = [0, 0.9, 0];
-    let fovDeg = 40;
-    let curCutId = inFinale ? 'finale' : `${activeIdx}_init`;
+    if (counterEl) {
+      counterEl.textContent = inIntro ? 'PANTHEON' : (inFinale ? 'TOTAL' : `DIE ${activeIdx + 1} / ${N}`);
+    }
+
+    let camEye = [-2.8, 3.4, 2.2];
+    let camTarget = [0, 5.2, -14.5];
+    let fovDeg = 45;
+    let curCutId = inIntro ? 'intro' : (inFinale ? 'finale' : `${activeIdx}_init`);
+
+    if (inIntro) {
+      // Shot 0: Arcane Opening Statue Orbit
+      const u = easeInOutCubic(clamp(elapsed / Math.max(1, introMs), 0, 1));
+      camEye = lerpVec([-2.8, 3.4, 2.2], [1.8, 4.2, -1.8], u);
+      camTarget = lerpVec([0, 5.0, -14.5], [0, 5.4, -15.5], u);
+      fovDeg = 45;
+    }
 
     const activeShadows = [];
     for (let i = 0; i < N; i += 1) {
       const d = dieStates[i];
-      const dieStart = i * perDieMs;
-      const localT = (elapsed - dieStart) / perDieMs;
-      if (localT < 0) {
+      const dieStart = dieStartMs[i];
+      const dieDur = dieDurations[i];
+      const localT = (elapsed - dieStart) / dieDur;
+      if (inIntro || localT < 0) {
         d.visible = false;
         continue;
       }
@@ -2000,64 +2167,98 @@ export function playCinematicDice3D(opts = {}) {
 
       const tSim = mapLocalTToSim(clamp(localT, 0, 1), d.sim);
       const sample = samplePhysicsAt(d.sim, tSim);
-      const wx = sample.pos[0] * dieScale + d.dockX;
-      const wy = sample.pos[1] * dieScale;
-      const wz = sample.pos[2] * dieScale + d.dockZ;
-      d.pos = [wx, wy, wz];
+      d.pos = [sample.pos[0] * dieScale + d.dockX, sample.pos[1] * dieScale, sample.pos[2] * dieScale + d.dockZ];
       d.quat = sample.quat;
 
-      // Trigger real physics bounce audio & oak dust sparks
+      // Trigger first ground-impact shockwave (k===0) & secondary stone bounces (k>=1)
       for (let k = 0; k < d.sim.impacts.length; k += 1) {
         const imp = d.sim.impacts[k];
         if (!d.impactFired[k] && tSim >= imp.tSim) {
           d.impactFired[k] = true;
-          const intensity = clamp(imp.impulse / 3.4, 0.30, 1.05);
-          playCinemaDieBounce(intensity, theme?.key);
-          spawnImpactSparks([imp.pos[0] * dieScale + d.dockX, imp.pos[1], imp.pos[2] * dieScale + d.dockZ], intensity);
+          const impW = [imp.pos[0] * dieScale + d.dockX, 0.06, imp.pos[2] * dieScale + d.dockZ];
+          if (k === 0) {
+            playCinemaGroundShockwave(theme?.key);
+            wavePos = [impW[0], 0, impW[2]];
+            waveStartMs = elapsed;
+            waveStrength = clamp(imp.impulse / 3.2, 0.85, 1.35);
+            shock3DPos = [impW[0], 0, impW[2]];
+            shock3DStartMs = elapsed;
+            spawnImpactSparks(impW, 44, 1.25);
+            flashImpact();
+          } else {
+            const intensity = clamp(imp.impulse / 3.6, 0.28, 0.95);
+            playCinemaDieBounce(intensity, theme?.key);
+            spawnImpactSparks(impW, 10, intensity * 0.7);
+          }
         }
       }
 
-      if (i === activeIdx && !inFinale) {
-        if (localT < 0.28) {
-          // CUT 1: Wide low-angle backlit hero drop looking UP into arched hearth window
+      if (!inFinale && i === activeIdx) {
+        const sgn = d.sideSign;
+        if (localT < 0.18) {
+          // Cut 1: Wide Monumental Hall Shot ("멀리서 동상들과 함께")
           curCutId = `${i}_c1`;
-          const u = localT / 0.28;
-          const off = lerpVec([0.9, 1.65, 8.6], [0.45, 1.85, 7.6], u);
-          camEye = [d.dockX * 0.45 + off[0], off[1], d.dockZ + off[2]];
-          camTarget = lerpVec([d.pos[0] * 0.6 + d.dockX * 0.4, Math.max(1.35, d.pos[1] * 0.85), d.pos[2] * 0.5 + d.dockZ * 0.5], [d.pos[0], Math.max(1.05, d.pos[1] * 0.88), d.pos[2]], 0.45);
-          fovDeg = 44;
-        } else if (localT < 0.56) {
-          // CUT 2: Low oak-table side impact tracking (full die + hearth glow + table grain)
+          const u = localT / 0.18;
+          camEye = lerpVec([sgn * 3.8, 3.4, 7.6], [sgn * 2.4, 3.9, 5.8], u);
+          camTarget = [d.pos[0] * 0.45, Math.max(2.6, d.pos[1] * 0.85), d.pos[2] * 0.65 - 2.0];
+          fovDeg = 45;
+        } else if (localT < 0.34) {
+          // Cut 2: Statue Foreground Framing (clear of shoulder clipping!)
           curCutId = `${i}_c2`;
-          const u = (localT - 0.28) / 0.28;
-          const off = lerpVec([-5.4, 1.85, 5.2], [-3.6, 2.05, 5.3], u);
-          camEye = [d.pos[0] + off[0], off[1], d.pos[2] + off[2]];
-          camTarget = [d.pos[0], Math.max(0.85, d.pos[1] * 0.82), d.pos[2]];
-          fovDeg = 42;
-        } else if (localT < 0.80) {
-          // CUT 3: Dramatic slow-mo close-up edge tease (heartbeat + harmonic swell)
+          const u = (localT - 0.18) / 0.16;
+          camEye = lerpVec([sgn * 2.3, 2.7, 0.6], [sgn * 1.5, 3.2, -1.0], u);
+          camTarget = lerpVec([-sgn * 2.4, 4.7, -8.8], [d.pos[0], Math.max(2.6, d.pos[1]), d.pos[2]], 0.56);
+          fovDeg = 44;
+        } else if (localT < 0.53) {
+          // Cut 3: Worm's-Eye Backlit Light-Shaft Transit (full die + circular Rose Oculus + god-rays)
           curCutId = `${i}_c3`;
           if (!d.slowMoFired) {
             d.slowMoFired = true;
             playCinemaSlowMoSwell(theme?.key);
           }
-          const u = (localT - 0.56) / 0.24;
-          const off = lerpVec([2.55, 3.05, 4.75], [1.25, 3.85, 3.65], u);
-          camEye = [d.pos[0] + off[0], Math.max(1.6, d.pos[1] + off[1] - 0.6), d.pos[2] + off[2]];
-          camTarget = [d.pos[0], Math.max(0.75, d.pos[1] * 0.88), d.pos[2]];
-          fovDeg = 38;
-        } else {
-          // CUT 4: Crisp overhead hero face reveal with generous margin around die & golden ring
+          const u = (localT - 0.34) / 0.19;
+          camEye = [d.pos[0] - sgn * 2.4, 0.58 + u * 0.25, d.pos[2] + 6.5 - u * 0.5];
+          camTarget = [d.pos[0] * 0.72, d.pos[1] + 1.15, d.pos[2] - 2.2];
+          fovDeg = 50;
+        } else if (localT < 0.64) {
+          // Cut 4: Tight Tumbling Close-Up (full beveled die cleanly framed)
           curCutId = `${i}_c4`;
-          const u = (localT - 0.80) / 0.20;
-          const off = lerpVec([0.0, 7.65, 3.85], [0.0, 7.0, 3.25], easeOutCubic(u));
+          camEye = [d.pos[0] + sgn * 2.65, d.pos[1] + 0.95, d.pos[2] + 3.95];
+          camTarget = [d.pos[0], d.pos[1], d.pos[2]];
+          fovDeg = 38;
+        } else if (localT < 0.84) {
+          // Cut 5: First-Impact Ground Close-Up & Kinetic Shockwave (full die + ripples + 3D wave ring)
+          curCutId = `${i}_c5`;
+          const imp0 = d.sim.firstImpactPos;
+          const impWorld = [imp0[0] * dieScale + d.dockX, 0.28, imp0[2] * dieScale + d.dockZ];
+          const macroEye = [impWorld[0] - sgn * 3.1, 0.98, impWorld[2] + 3.85];
+          const pullEye = [d.pos[0] - sgn * 3.5, 2.55, d.pos[2] + 5.1];
+          const pullU = easeInOutCubic(clamp((localT - 0.72) / 0.12, 0, 1));
+          camEye = lerpVec(macroEye, pullEye, pullU);
+          camTarget = lerpVec([impWorld[0], 0.62, impWorld[2]], [d.pos[0], Math.max(0.55, d.pos[1] * 0.85), d.pos[2]], pullU);
+          fovDeg = 38 + pullU * 4;
+
+          // Damped impact camera shake right after contact
+          const shockAge = Math.max(0, (elapsed - waveStartMs) / 1000);
+          if (waveStartMs > 0 && shockAge < 0.8) {
+            const shakeAmp = 0.14 * Math.exp(-shockAge * 7.5);
+            const sx = Math.sin(shockAge * 68.0) * shakeAmp;
+            const sy = Math.cos(shockAge * 54.0) * shakeAmp * 0.8;
+            camEye = [camEye[0] + sx, Math.max(0.32, camEye[1] + sy), camEye[2]];
+            camTarget = [camTarget[0] + sx * 0.5, camTarget[1] + sy * 0.5, camTarget[2]];
+          }
+        } else {
+          // Cut 6: Overhead Hero Face Reveal
+          curCutId = `${i}_c6`;
+          const u = (localT - 0.84) / 0.16;
+          const off = lerpVec([0.0, 7.6, 3.8], [0.0, 6.9, 3.2], easeOutCubic(u));
           camEye = [d.dockX + off[0], off[1], d.dockZ + off[2]];
           camTarget = [d.dockX, d.sim.finalPos[1] * dieScale * 0.65, d.dockZ + 0.25];
           fovDeg = 40;
         }
       }
 
-      if (localT >= 0.80) {
+      if (localT >= 0.84) {
         if (!d.locked) {
           d.locked = true;
           ringPos = [d.dockX, 0, d.dockZ];
@@ -2065,8 +2266,8 @@ export function playCinematicDice3D(opts = {}) {
           addTallyChip(d);
           playDieStop(i, isCombat, theme?.key);
         }
-        const lockAge = localT - 0.80;
-        d.flash = Math.max(0, 1 - lockAge / 0.08) * 0.82;
+        const lockAge = localT - 0.84;
+        d.flash = Math.max(0, 1 - lockAge / 0.08) * 0.78;
         d.pos = [d.dockX, d.sim.finalPos[1] * dieScale, d.dockZ];
         d.quat = d.sim.finalQuat;
       } else {
@@ -2078,10 +2279,10 @@ export function playCinematicDice3D(opts = {}) {
 
     if (inFinale) {
       const finAge = (elapsed - finaleStartMs) / 1000;
-      const wideZ = Math.max(8.8, 5.2 + N * 1.55);
-      camEye = [Math.sin(finAge * 0.72) * 1.35, 5.9, wideZ];
-      camTarget = [0, 0.62, -0.25];
-      fovDeg = 40;
+      const wideZ = Math.max(9.6, 6.4 + N * 1.5);
+      camEye = [Math.sin(finAge * 0.55) * 2.2, 4.35, wideZ];
+      camTarget = [0, 1.35, -2.4];
+      fovDeg = 44;
 
       if (!finaleFired) {
         finaleFired = true;
@@ -2095,21 +2296,21 @@ export function playCinematicDice3D(opts = {}) {
         playOutcomeSound(outcomeTier, isCombat, isMonster, theme?.key);
 
         if (isCrit) {
-          timers.push(setTimeout(() => overlay.classList.add('crit-in'), 280));
+          timers.push(setTimeout(() => overlay.classList.add('crit-in'), 360));
           timers.push(setTimeout(() => {
             overlay.classList.add('crit-out');
             onFireToken?.();
-          }, 1360));
+          }, 1680));
           timers.push(setTimeout(() => {
             overlay.classList.add('leaving');
             timers.push(setTimeout(cleanup, 260));
-          }, 1700));
+          }, 2100));
         } else {
           timers.push(setTimeout(() => {
             overlay.classList.add('leaving');
             onFireToken?.();
             timers.push(setTimeout(cleanup, 260));
-          }, 1450));
+          }, 1950));
         }
       }
     }
@@ -2119,30 +2320,32 @@ export function playCinematicDice3D(opts = {}) {
     }
     lastCutId = curCutId;
 
-    // Update dust motes & sparks
+    // Update ambient cathedral dust motes & impact sparks
     let ptCount = 0;
     for (const m of motes) {
       m.x += m.vx * dtSec;
       m.y += m.vy * dtSec;
-      if (m.y > 5.8) m.y = 0.35;
-      if (m.x > 6.5) m.x = -6.5;
-      if (m.x < -6.5) m.x = 6.5;
-      ptPositions[ptCount * 3] = m.x;
-      ptPositions[ptCount * 3 + 1] = m.y;
-      ptPositions[ptCount * 3 + 2] = m.z;
-      ptSizes[ptCount] = m.size;
-      ptAlphas[ptCount] = 0.22 + 0.24 * Math.sin(sec * 1.8 + m.phase);
-      ptCount += 1;
+      if (m.y > 10.6) m.y = 0.4;
+      if (m.x > 9.0) m.x = -9.0;
+      if (m.x < -9.0) m.x = 9.0;
+      if (ptCount < ctx.MAX_PTS) {
+        ptPositions[ptCount * 3] = m.x;
+        ptPositions[ptCount * 3 + 1] = m.y;
+        ptPositions[ptCount * 3 + 2] = m.z;
+        ptSizes[ptCount] = m.size;
+        ptAlphas[ptCount] = 0.16 + 0.22 * Math.sin(sec * 1.4 + m.phase);
+        ptCount += 1;
+      }
     }
     for (let si = sparks.length - 1; si >= 0; si -= 1) {
       const sp = sparks[si];
       sp.age += dtSec;
       if (sp.age >= sp.life) { sparks.splice(si, 1); continue; }
-      sp.vy -= 5.8 * dtSec;
+      sp.vy -= 4.8 * dtSec; // slightly slower floaty slow-mo debris arc
       sp.x += sp.vx * dtSec;
       sp.y = Math.max(0.03, sp.y + sp.vy * dtSec);
       sp.z += sp.vz * dtSec;
-      if (ptCount < 120) {
+      if (ptCount < ctx.MAX_PTS) {
         ptPositions[ptCount * 3] = sp.x;
         ptPositions[ptCount * 3 + 1] = sp.y;
         ptPositions[ptCount * 3 + 2] = sp.z;
@@ -2152,119 +2355,87 @@ export function playCinematicDice3D(opts = {}) {
       }
     }
 
-    // Soft warm glow halo at candle flame tip
-    if (ptCount < 120) {
-      ptPositions[ptCount * 3] = 5.6 + flicker * 0.02;
-      ptPositions[ptCount * 3 + 1] = 1.62 + flicker * 0.02;
-      ptPositions[ptCount * 3 + 2] = -3.6;
-      ptSizes[ptCount] = 22.0 + flicker * 2.5;
-      ptAlphas[ptCount] = 0.58 + flicker * 0.08;
-      ptCount += 1;
-    }
-
-    // ---- RENDER 3D TAVERN SCENE ----
+    // ---- RENDER 3D GOTHIC PANTHEON SCENE ----
     const aspect = ctx.canvas.width / Math.max(1, ctx.canvas.height);
-    const vp = mat4Mul(mat4Perspective((fovDeg * Math.PI) / 180, aspect, 0.1, 60), mat4LookAt(camEye, camTarget, [0, 1, 0]));
+    const vp = mat4Mul(mat4Perspective((fovDeg * Math.PI) / 180, aspect, 0.1, 90), mat4LookAt(camEye, camTarget, [0, 1, 0]));
 
-    gl.clearColor(0.03, 0.02, 0.015, 1.0);
+    gl.clearColor(FOG_COL[0], FOG_COL[1], FOG_COL[2], 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.disable(gl.BLEND);
     gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
 
-    // 1. Backlit Tavern Wall / Hearth Window Backdrop
+    // 1. Opaque: Cathedral Rose Oculus Backdrop Wall
     gl.useProgram(ctx.wallProgram);
+    useAttribLayout(gl, [ctx.wallLocs.aPos, ctx.wallLocs.aUv]);
     gl.bindBuffer(gl.ARRAY_BUFFER, ctx.wallPos);
-    gl.enableVertexAttribArray(ctx.wallLocs.aPos);
     gl.vertexAttribPointer(ctx.wallLocs.aPos, 3, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, ctx.wallUv);
-    gl.enableVertexAttribArray(ctx.wallLocs.aUv);
     gl.vertexAttribPointer(ctx.wallLocs.aUv, 2, gl.FLOAT, false, 0, 0);
     gl.uniformMatrix4fv(ctx.wallLocs.uVP, false, vp);
-    gl.uniform1f(ctx.wallLocs.uFlicker, flicker);
+    gl.uniform1f(ctx.wallLocs.uPulse, pulse);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, wallTex);
     gl.uniform1i(ctx.wallLocs.uTex, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
-    // 2. Aged Oak Tavern Tabletop with Dynamic Backlit Shadows
+    // 2. Opaque: Honed Dark Marble Floor + Bronze Astrolabe + Multi-Ripple Shockwave
     gl.useProgram(ctx.floorProgram);
+    useAttribLayout(gl, [ctx.floorLocs.aPos, ctx.floorLocs.aUv]);
     gl.bindBuffer(gl.ARRAY_BUFFER, ctx.floorPos);
-    gl.enableVertexAttribArray(ctx.floorLocs.aPos);
     gl.vertexAttribPointer(ctx.floorLocs.aPos, 3, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, ctx.floorUv);
-    gl.enableVertexAttribArray(ctx.floorLocs.aUv);
     gl.vertexAttribPointer(ctx.floorLocs.aUv, 2, gl.FLOAT, false, 0, 0);
     gl.uniformMatrix4fv(ctx.floorLocs.uVP, false, vp);
+    gl.uniform3f(ctx.floorLocs.uCamPos, camEye[0], camEye[1], camEye[2]);
     gl.uniform3f(ctx.floorLocs.uAccent, rimRgb[0], rimRgb[1], rimRgb[2]);
-    gl.uniform1f(ctx.floorLocs.uFlicker, flicker);
+    gl.uniform3f(ctx.floorLocs.uFogColor, FOG_COL[0], FOG_COL[1], FOG_COL[2]);
     gl.uniform1i(ctx.floorLocs.uCount, Math.min(4, activeShadows.length));
     for (let sIdx = 0; sIdx < 4; sIdx += 1) {
       const sh = activeShadows[sIdx] || [99, 99, 0, 1];
       gl.uniform4f(ctx.floorLocs[`uShadow${sIdx}`], sh[0], sh[1], sh[2], sh[3]);
     }
-    const ringT = clamp((elapsed - ringStartMs) / 720, 0, 1.2);
-    gl.uniform3f(ctx.floorLocs.uRingPos, ringPos[0], ringPos[1], ringPos[2]);
-    gl.uniform1f(ctx.floorLocs.uRingTime, ringT);
-    gl.bindTexture(gl.TEXTURE_2D, ctx.oakTex);
-    gl.uniform1i(ctx.floorLocs.uOakTex, 0);
+    const waveSec = (elapsed - waveStartMs) / 1000;
+    gl.uniform3f(ctx.floorLocs.uWavePos, wavePos[0], wavePos[1], wavePos[2]);
+    gl.uniform1f(ctx.floorLocs.uWaveTime, waveStartMs > 0 ? clamp(waveSec, 0, 2.0) : -1.0);
+    gl.uniform1f(ctx.floorLocs.uWaveStrength, waveStrength);
+    const ringT = clamp((elapsed - ringStartMs) / 760, 0, 1.2);
+    gl.uniform1f(ctx.floorLocs.uRingPosX, ringPos[0]);
+    gl.uniform1f(ctx.floorLocs.uRingPosZ, ringPos[2]);
+    gl.uniform1f(ctx.floorLocs.uRingTime, ringStartMs > 0 ? ringT : -1.0);
+    gl.bindTexture(gl.TEXTURE_2D, marbleTex);
+    gl.uniform1i(ctx.floorLocs.uMarbleTex, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
-    // 3. 3D Tavern Props (Ale Tankard & Flickering Wax Candle)
-    gl.useProgram(ctx.propProgram);
-    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.cylPos);
-    gl.enableVertexAttribArray(ctx.propLocs.aPos);
-    gl.vertexAttribPointer(ctx.propLocs.aPos, 3, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.cylNorm);
-    gl.enableVertexAttribArray(ctx.propLocs.aNorm);
-    gl.vertexAttribPointer(ctx.propLocs.aNorm, 3, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ctx.cylIdx);
+    // 3. Opaque: Cathedral Fluted Columns, Gothic Vault Arches & 6 TRPG Class Statues
+    gl.useProgram(ctx.statueProgram);
+    useAttribLayout(gl, [ctx.statueLocs.aPos, ctx.statueLocs.aNorm, ctx.statueLocs.aAo, ctx.statueLocs.aMat]);
+    gl.uniformMatrix4fv(ctx.statueLocs.uVP, false, vp);
+    gl.uniform3f(ctx.statueLocs.uCamPos, camEye[0], camEye[1], camEye[2]);
+    gl.uniform3f(ctx.statueLocs.uAccent, rimRgb[0], rimRgb[1], rimRgb[2]);
+    gl.uniform3f(ctx.statueLocs.uFogColor, FOG_COL[0], FOG_COL[1], FOG_COL[2]);
+    gl.uniform1f(ctx.statueLocs.uTime, sec);
+    drawSculptBatch(ctx.archGpu, ctx.archModel);
+    for (const sEntry of ctx.statueEntries) {
+      drawSculptBatch(sEntry.gpu, sEntry.model);
+    }
 
-    const warmRim = [1.0, 0.72, 0.30];
-    // Ale Tankard (left background, clear of multi-die lane)
-    drawPropCylinder(mat4FromTRS([-5.6, 0, -3.8], 0.66, 1.65, 0.66), [0.30, 0.17, 0.08], warmRim, 0.0, vp, camEye);
-    drawPropCylinder(mat4FromTRS([-5.6, 0.27, -3.8], 0.69, 0.13, 0.69), [0.32, 0.34, 0.38], warmRim, 0.05, vp, camEye);
-    drawPropCylinder(mat4FromTRS([-5.6, 1.30, -3.8], 0.69, 0.13, 0.69), [0.32, 0.34, 0.38], warmRim, 0.05, vp, camEye);
-    drawPropCylinder(mat4FromTRS([-5.6, 1.58, -3.8], 0.59, 0.16, 0.59), [0.85, 0.80, 0.68], warmRim, 0.08, vp, camEye);
-    // Tankard handle hint (small side cylinder)
-    drawPropCylinder(mat4FromTRS([-4.86, 0.45, -3.8], 0.14, 0.88, 0.14), [0.28, 0.16, 0.08], warmRim, 0.0, vp, camEye);
-
-    // Wax Candle + Saucer (right background, clear of multi-die lane)
-    drawPropCylinder(mat4FromTRS([5.6, 0, -3.6], 0.72, 0.12, 0.72), [0.35, 0.26, 0.14], warmRim, 0.05, vp, camEye);
-    drawPropCylinder(mat4FromTRS([5.6, 0.10, -3.6], 0.31, 1.32, 0.31), [0.90, 0.80, 0.62], warmRim, 0.14, vp, camEye);
-
-    // Tapered teardrop flickering candle flame
-    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.flamePos);
-    gl.vertexAttribPointer(ctx.propLocs.aPos, 3, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.flameNorm);
-    gl.vertexAttribPointer(ctx.propLocs.aNorm, 3, gl.FLOAT, false, 0, 0);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ctx.flameIdx);
-    const flameH = 0.52 + flicker * 0.07;
-    const flameW = 0.22 + flicker * 0.015;
-    gl.uniformMatrix4fv(ctx.propLocs.uModel, false, mat4FromTRS([5.6 + flicker * 0.025, 1.40, -3.6], flameW, flameH, flameW));
-    gl.uniformMatrix4fv(ctx.propLocs.uVP, false, vp);
-    gl.uniform3f(ctx.propLocs.uBaseCol, 1.0, 0.78, 0.22);
-    gl.uniform3f(ctx.propLocs.uRimCol, 1.0, 0.96, 0.72);
-    gl.uniform3f(ctx.propLocs.uCamPos, camEye[0], camEye[1], camEye[2]);
-    gl.uniform1f(ctx.propLocs.uEmissive, 1.65);
-    gl.drawElements(gl.TRIANGLES, ctx.flameCount, gl.UNSIGNED_SHORT, 0);
-
-    // 4. Realistic 3D Dice
+    // 4. Opaque: Realistic 3D Dice
     gl.useProgram(ctx.dieProgram);
+    useAttribLayout(gl, [ctx.dieLocs.aPos, ctx.dieLocs.aNorm, ctx.dieLocs.aUv]);
     gl.bindBuffer(gl.ARRAY_BUFFER, glMesh.posBuf);
-    gl.enableVertexAttribArray(ctx.dieLocs.aPos);
     gl.vertexAttribPointer(ctx.dieLocs.aPos, 3, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, glMesh.normBuf);
-    gl.enableVertexAttribArray(ctx.dieLocs.aNorm);
     gl.vertexAttribPointer(ctx.dieLocs.aNorm, 3, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, glMesh.uvBuf);
-    gl.enableVertexAttribArray(ctx.dieLocs.aUv);
     gl.vertexAttribPointer(ctx.dieLocs.aUv, 2, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, glMesh.idxBuf);
 
     gl.uniformMatrix4fv(ctx.dieLocs.uVP, false, vp);
     gl.uniform3f(ctx.dieLocs.uCamPos, camEye[0], camEye[1], camEye[2]);
     gl.uniform3f(ctx.dieLocs.uRimColor, rimRgb[0], rimRgb[1], rimRgb[2]);
-    gl.uniform1f(ctx.dieLocs.uFlicker, flicker);
+    gl.uniform3f(ctx.dieLocs.uFogColor, FOG_COL[0], FOG_COL[1], FOG_COL[2]);
+    gl.uniform1f(ctx.dieLocs.uTime, sec);
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1i(ctx.dieLocs.uTex, 0);
 
@@ -2278,33 +2449,71 @@ export function playCinematicDice3D(opts = {}) {
       gl.drawElements(gl.TRIANGLES, glMesh.count, gl.UNSIGNED_SHORT, 0);
     }
 
-    // 5. Backlit Floating Dust Motes & Oak Impact Sparks (additive)
+    // ---- TRANSLUCENT ADDITIVE PASSES ----
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    gl.depthMask(false);
+
+    // 5. Additive: Volumetric 3D God-Ray Light Shafts
+    gl.useProgram(ctx.beamProgram);
+    useAttribLayout(gl, [ctx.beamLocs.aPos, ctx.beamLocs.aNorm, ctx.beamLocs.aUv]);
+    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.beamGpu.posBuf);
+    gl.vertexAttribPointer(ctx.beamLocs.aPos, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.beamGpu.normBuf);
+    gl.vertexAttribPointer(ctx.beamLocs.aNorm, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, ctx.beamGpu.uvBuf);
+    gl.vertexAttribPointer(ctx.beamLocs.aUv, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ctx.beamGpu.idxBuf);
+    gl.uniformMatrix4fv(ctx.beamLocs.uVP, false, vp);
+    gl.uniform3f(ctx.beamLocs.uCamPos, camEye[0], camEye[1], camEye[2]);
+    gl.uniform3f(ctx.beamLocs.uColor, 1.0, 0.84, 0.50);
+    gl.uniform3f(ctx.beamLocs.uAccent, rimRgb[0], rimRgb[1], rimRgb[2]);
+    gl.uniform1f(ctx.beamLocs.uTime, sec);
+    gl.drawElements(gl.TRIANGLES, ctx.beamGpu.count, gl.UNSIGNED_SHORT, 0);
+
+    // 6. Additive: 3D Expanding Ground-Impact Shockwave Ring Mesh
+    const shockProg = (elapsed - shock3DStartMs) / 1150;
+    if (shock3DStartMs > 0 && shockProg >= 0 && shockProg < 1.0) {
+      const scXZ = 0.35 + easeOutCubic(shockProg) * 5.45;
+      const scY = 0.55 + Math.sin(shockProg * Math.PI) * 0.95;
+      gl.useProgram(ctx.shockProgram);
+      useAttribLayout(gl, [ctx.shockLocs.aPos, ctx.shockLocs.aUv]);
+      gl.bindBuffer(gl.ARRAY_BUFFER, ctx.shockGpu.posBuf);
+      gl.vertexAttribPointer(ctx.shockLocs.aPos, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, ctx.shockGpu.uvBuf);
+      gl.vertexAttribPointer(ctx.shockLocs.aUv, 2, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ctx.shockGpu.idxBuf);
+      gl.uniformMatrix4fv(ctx.shockLocs.uModel, false, mat4FromTRS([shock3DPos[0], 0.02, shock3DPos[2]], scXZ, scY, scXZ));
+      gl.uniformMatrix4fv(ctx.shockLocs.uVP, false, vp);
+      gl.uniform3f(ctx.shockLocs.uColor, 1.0, 0.88, 0.52);
+      gl.uniform3f(ctx.shockLocs.uAccent, rimRgb[0], rimRgb[1], rimRgb[2]);
+      gl.uniform1f(ctx.shockLocs.uProgress, shockProg);
+      gl.drawElements(gl.TRIANGLES, ctx.shockGpu.count, gl.UNSIGNED_SHORT, 0);
+    }
+
+    // 7. Additive: Cathedral Dust Motes & Impact Sparks
     if (ptCount > 0) {
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-      gl.depthMask(false);
       gl.useProgram(ctx.ptProgram);
+      useAttribLayout(gl, [ctx.ptLocs.aPos, ctx.ptLocs.aSize, ctx.ptLocs.aAlpha]);
       gl.bindBuffer(gl.ARRAY_BUFFER, ctx.ptPosBuf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, ptPositions.subarray(0, ptCount * 3));
-      gl.enableVertexAttribArray(ctx.ptLocs.aPos);
       gl.vertexAttribPointer(ctx.ptLocs.aPos, 3, gl.FLOAT, false, 0, 0);
 
       gl.bindBuffer(gl.ARRAY_BUFFER, ctx.ptSizeBuf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, ptSizes.subarray(0, ptCount));
-      gl.enableVertexAttribArray(ctx.ptLocs.aSize);
       gl.vertexAttribPointer(ctx.ptLocs.aSize, 1, gl.FLOAT, false, 0, 0);
 
       gl.bindBuffer(gl.ARRAY_BUFFER, ctx.ptAlphaBuf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, ptAlphas.subarray(0, ptCount));
-      gl.enableVertexAttribArray(ctx.ptLocs.aAlpha);
       gl.vertexAttribPointer(ctx.ptLocs.aAlpha, 1, gl.FLOAT, false, 0, 0);
 
       gl.uniformMatrix4fv(ctx.ptLocs.uVP, false, vp);
-      gl.uniform3f(ctx.ptLocs.uColor, 1.0, 0.80, 0.42);
+      gl.uniform3f(ctx.ptLocs.uColor, 1.0, 0.84, 0.48);
       gl.drawArrays(gl.POINTS, 0, ptCount);
-      gl.depthMask(true);
-      gl.disable(gl.BLEND);
     }
+
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
 
     rafId = requestAnimationFrame(renderFrame);
   };
@@ -2312,3 +2521,4 @@ export function playCinematicDice3D(opts = {}) {
   rafId = requestAnimationFrame(renderFrame);
   return { cancel: cleanup };
 }
+
