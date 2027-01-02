@@ -13,7 +13,7 @@ import {
   playDieStop,
   playOutcomeSound,
 } from './soundFx.js?v=vtt14';
-import { playForgeStrCutscene } from './cinemaForge3D.js?v=vtt14';
+import { playForgeStrCutscene } from './cinemaForge3D.js?v=vtt19';
 import { playArcaneClockWisCutscene } from './cinemaClockWis.js?v=vtt17';
 
 // ============================================================================
