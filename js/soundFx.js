@@ -1,7 +1,7 @@
 // Web Audio API synthesizer for TRPG VTT dice, sharp combat hits, stat-specific checks
 // (STR/DEX/CON/INT/WIS/CHA/MONSTER), critical cut-in slashes, and token convergence sounds.
 
-import { resolveRollTheme } from './rollThemes.js?v=vtt20';
+import { resolveRollTheme } from './rollThemes.js?v=vtt21';
 
 const SOUND_KEY = 'vtt_sound_enabled_v1';
 
@@ -663,61 +663,63 @@ export function playForgeIntroAmbience() {
   playNoiseBurst(0.76, 0.032, 0.065, 3400, 'bandpass', 2.2);
 }
 
-/** STR Forge hammer wind-up: weapon-enhancement anticipation riser climbing with tier */
+/** STR Forge hammer wind-up: heavy iron-in-air whoosh + faint haft creak */
 export function playForgeHammerWindup(tier = 1, maxTier = 6) {
   if (!enabled) return;
   const norm = Math.max(0, Math.min(1, (tier - 1) / Math.max(1, maxTier - 1)));
-  const baseF = 110 + norm * 165;
-  playTone(baseF, 0.0, 0.44, 'sawtooth', 0.055 + norm * 0.025, baseF * 1.9);
-  playTone(baseF * 1.5, 0.04, 0.40, 'sine', 0.05 + norm * 0.03, baseF * 2.5);
-  playBladeSweep(0.0, 0.45, 0.08 + norm * 0.03, 320 + norm * 260, 1850 + norm * 1200, 620);
+  playBladeSweep(0.0, 0.34, 0.08 + norm * 0.03, 240 + norm * 120, 980 + norm * 420, 320);
+  playNoiseBurst(0.02, 0.24, 0.045 + norm * 0.02, 520 + norm * 180, 'bandpass', 2.2);
 }
 
-/** STR Forge anvil hammer strike: visceral metallic "깡!!" + ascending weapon-enhance chime or quench lock */
+/**
+ * STR Forge anvil hammer strike:
+ * - Upgrade: crisp metallic blacksmith anvil ring ("깡! 깡!") via inharmonic high partials + 0.65~1.0s clear metal decay, rising pitch per step.
+ * - Stop/unchanged (n < 6): short, muted dull iron thud + brief steam hiss.
+ */
 export function playForgeHammerStrike(newVal = 2, maxVal = 6, isUpgrade = true) {
   if (!enabled) return;
-  const ladder = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
-  const idx = Math.max(0, Math.min(ladder.length - 1, Math.round(newVal) - 1));
+  const stepIdx = Math.max(0, Math.min(7, Math.round(newVal) - 1));
   const tierNorm = Math.max(0, Math.min(1, (newVal - 1) / Math.max(1, maxVal - 1)));
   const isMax = newVal >= maxVal;
 
-  // Heavy anvil impact thud + sharp forged metallic transient
-  playTone(58, 0.0, 0.28, 'sine', 0.25, 30);
-  playTone(132, 0.0, 0.14, 'triangle', 0.16, 48);
-  playNoiseBurst(0.0, 0.028, 0.22, 2600, 'bandpass', 1.6);
-  playNoiseBurst(0.0, 0.016, 0.18, 6200, 'highpass', 1.2);
-
-  // Inharmonic anvil bell partials ("깡!!")
-  playTone(440, 0.002, 0.52, 'triangle', 0.11, 434);
-  playTone(1185, 0.002, 0.44, 'sine', 0.10, 1172);
-  playTone(2340, 0.003, 0.34, 'sine', 0.07, 2315);
-  playTone(3620, 0.004, 0.22, 'sine', 0.05, 3590);
-
   if (isUpgrade) {
-    // Heart-pounding ascending weapon-enhancement chime as hammer lifts
-    const chime = ladder[idx];
-    playTone(chime, 0.16, 0.48, 'sine', 0.14 + tierNorm * 0.05, chime * 1.008);
-    playTone(chime * 1.5, 0.19, 0.42, 'triangle', 0.075 + tierNorm * 0.03, chime * 1.5);
-    playNoiseBurst(0.16, 0.18, 0.055, 4200, 'bandpass', 2.0);
-    if (isMax) {
-      // Radiant fifth + octave masterwork enhancement burst
-      playTone(chime * 2.0, 0.22, 0.85, 'sine', 0.11, chime * 2.0);
-      playTone(chime * 1.25, 0.24, 0.78, 'triangle', 0.08, chime * 1.25);
-      playTone(1567.98, 0.28, 0.90, 'sine', 0.09, 1567.98);
+    // Heavy anvil body weight + razor steel-on-steel impact transient
+    playTone(64, 0.0, 0.16, 'sine', 0.22, 34);
+    playNoiseBurst(0.0, 0.014, 0.20, 3600 + tierNorm * 1400, 'bandpass', 2.4);
+    playNoiseBurst(0.0, 0.010, 0.16, 7200, 'highpass', 1.5);
+
+    // Crisp blacksmith anvil inharmonic metallic partials (0.65s -> 1.0s clear metal ring!)
+    const f0 = 640 * Math.pow(1.095, stepIdx);
+    const ringDur = 0.68 + tierNorm * 0.28 + (isMax ? 0.18 : 0);
+    const partials = [
+      [1.00, 0.16, ringDur],
+      [2.13, 0.12, ringDur * 0.88],
+      [3.47, 0.085, ringDur * 0.72],
+      [4.89, 0.055, ringDur * 0.56],
+      [6.24, 0.035, ringDur * 0.42],
+    ];
+    for (const [ratio, gain, dur] of partials) {
+      const freq = f0 * ratio;
+      playTone(freq, 0.001, dur, 'sine', Math.min(0.24, gain), freq * 0.996);
     }
-  } else if (isMax) {
-    // Triumphant masterwork golden anvil bell resonance confirming MAX lock
-    playTone(523.25, 0.14, 1.05, 'sine', 0.11, 523.25);
-    playTone(783.99, 0.17, 1.00, 'triangle', 0.09, 783.99);
-    playTone(1046.5, 0.20, 0.96, 'sine', 0.12, 1046.5);
-    playTone(1567.98, 0.25, 0.95, 'sine', 0.095, 1567.98);
+    // Bright metallic overtone shimmer on impact
+    playTone(f0 * 1.498, 0.003, ringDur * 0.65, 'triangle', 0.045 + tierNorm * 0.025, f0 * 1.494);
+
+    if (isMax) {
+      // Masterwork anvil resonance — fuller bright upper metallic shimmer
+      playTone(f0 * 2.0, 0.02, 1.02, 'sine', 0.10, f0 * 1.995);
+      playTone(f0 * 2.99, 0.03, 0.92, 'sine', 0.075, f0 * 2.98);
+      playNoiseBurst(0.02, 0.14, 0.05, 5800, 'highpass', 1.6);
+    }
   } else {
-    // Deeper tempered-iron lock clang + steam quench hiss
-    playTone(295, 0.08, 0.56, 'triangle', 0.14, 286);
-    playTone(790, 0.08, 0.42, 'sine', 0.09, 774);
-    playTone(74, 0.10, 0.34, 'sine', 0.20, 34);
-    playNoiseBurst(0.14, 0.42, 0.11, 2400, 'bandpass', 1.4);
-    playNoiseBurst(0.16, 0.40, 0.09, 4400, 'highpass', 1.2);
+    // Unchanged stop lock: short, muted, dull heavy iron thud (no long bright ring!)
+    playTone(76, 0.0, 0.22, 'sine', 0.23, 32);
+    playTone(175, 0.0, 0.14, 'triangle', 0.15, 78);
+    playTone(390, 0.002, 0.17, 'triangle', 0.085, 310);
+    playTone(815, 0.002, 0.11, 'sine', 0.055, 740);
+    playNoiseBurst(0.0, 0.024, 0.18, 1250, 'lowpass', 1.4);
+    // Subtle quench steam hiss
+    playNoiseBurst(0.07, 0.28, 0.075, 2200, 'bandpass', 1.5);
   }
 }
 
@@ -794,86 +796,110 @@ export function playWisClockLockStall(lockedVal = 1, maxVal = 6) {
   playTone(lockF * 1.5, 0.24, 0.72, 'triangle', 0.055, lockF * 1.5);
 }
 
-/** DEX Pierce step: razor arrow zip + ascending crystalline glass-rune shatter */
-export function playDexPierceStep(stepVal = 2, maxVal = 6) {
+/** DEX Medieval Archery: wooden bow & taut bowstring creak ("끼이익—"), pitch/tension climbs per ring */
+export function playDexBowDraw(stepVal = 2, maxVal = 6) {
   if (!enabled) return;
-  const ladder = [659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
-  const idx = Math.max(0, Math.min(ladder.length - 1, Math.round(stepVal) - 1));
   const t = Math.max(0, Math.min(1, (stepVal - 1) / Math.max(1, maxVal - 1)));
-  const f = ladder[idx];
+  // Wooden stave flex & hemp string creak friction ("끼이익—")
+  playNoiseBurst(0.0, 0.26, 0.075 + t * 0.055, 680 + t * 920, 'bandpass', 4.6);
+  playNoiseBurst(0.05, 0.20, 0.055 + t * 0.045, 1350 + t * 1400, 'bandpass', 5.2);
+  // Subtle taut bowstring harmonic tension hum
+  const baseF = 165 + t * 135;
+  playTone(baseF, 0.0, 0.28, 'sawtooth', 0.045 + t * 0.03, baseF * 1.26);
+  playTone(baseF * 2.02, 0.03, 0.22, 'triangle', 0.035 + t * 0.025, baseF * 2.42);
+  // Crisp nock/aim focus tick
+  playNoiseBurst(0.20, 0.014, 0.07 + t * 0.04, 3400 + t * 1200, 'bandpass', 3.0);
+}
 
-  // Razor high-speed wind slice
-  playBladeSweep(0.0, 0.24, 0.14 + t * 0.07, 1600 + t * 1400, 7400 + t * 2000, 2200);
-  // Crisp glass/rune plate shatter burst
-  playNoiseBurst(0.01, 0.036, 0.15 + t * 0.07, 4200 + t * 2400, 'highpass', 1.6);
-  playNoiseBurst(0.02, 0.085, 0.11 + t * 0.05, 6800, 'bandpass', 2.4);
-  playTone(f, 0.0, 0.26 + t * 0.16, 'triangle', 0.12 + t * 0.06, f * 1.18);
-  playTone(f * 1.5, 0.02, 0.28 + t * 0.18, 'sine', 0.075 + t * 0.05, f * 1.5);
-  playTone(95 + t * 35, 0.0, 0.09, 'sine', 0.13 + t * 0.08, 42);
+/** DEX Medieval Archery: bowstring limit tremor ("틱!") + bowstring release ("핑—!") */
+export function playDexArrowRelease(hasTremor = true) {
+  if (!enabled) return;
+  const relDelay = hasTremor ? 0.14 : 0.02;
+  if (hasTremor) {
+    // Limit strain tick ("틱!") before snapping loose
+    playNoiseBurst(0.0, 0.018, 0.14, 2800, 'bandpass', 4.2);
+    playTone(420, 0.0, 0.055, 'triangle', 0.09, 290);
+    playNoiseBurst(0.055, 0.014, 0.08, 3200, 'bandpass', 3.8);
+  }
+  // Bowstring twang ("핑—!") + feathered arrow flight whoosh
+  playTone(340, relDelay, 0.24, 'triangle', 0.15, 178);
+  playTone(680, relDelay, 0.14, 'sine', 0.08, 410);
+  playBladeSweep(relDelay + 0.01, 0.19, 0.13, 1400, 4800, 1200);
+}
 
-  if (stepVal >= maxVal) {
-    // Max 6 supersonic emerald prism burst
-    playTone(1318.51, 0.04, 0.92, 'sine', 0.12, 1318.51);
-    playTone(1567.98, 0.08, 0.88, 'triangle', 0.09, 1567.98);
-    playTone(1975.53, 0.12, 0.92, 'sine', 0.10, 1975.53);
+/** DEX Medieval Archery: arrow slamming into woven straw target ("퍽!") + wood shaft wobble */
+export function playDexArrowThud(targetVal = 1, isMax = false) {
+  if (!enabled) return;
+  // Dense straw target impact thump ("퍽!")
+  playTone(84, 0.0, 0.16, 'sine', isMax ? 0.24 : 0.19, 34);
+  playTone(155, 0.0, 0.085, 'triangle', 0.13, 62);
+  playNoiseBurst(0.0, 0.045, isMax ? 0.18 : 0.14, 760, 'bandpass', 1.6);
+  playNoiseBurst(0.008, 0.032, 0.11, 2100, 'bandpass', 2.2);
+  // Rapid wooden arrow tail vibration ("부르르")
+  playTone(230, 0.035, 0.22, 'triangle', 0.065, 195);
+  playNoiseBurst(0.05, 0.014, 0.055, 1800, 'bandpass', 3.0);
+  playNoiseBurst(0.105, 0.012, 0.04, 1650, 'bandpass', 3.0);
+
+  if (isMax) {
+    // Bullseye dead-center wood crack + resonant medieval brass/harp confirmation
+    playNoiseBurst(0.0, 0.025, 0.16, 3600, 'highpass', 1.8);
+    playTone(392.0, 0.05, 0.78, 'triangle', 0.10, 392.0);
+    playTone(587.33, 0.08, 0.82, 'sine', 0.10, 587.33);
+    playTone(783.99, 0.12, 0.88, 'sine', 0.095, 783.99);
   }
 }
 
-/** DEX Stop tension: arrow strikes glass plate without piercing — sharp crack + rapid twang vibration */
-export function playDexArrowDeflect(lockedVal = 1) {
-  if (!enabled) return;
-  playNoiseBurst(0.0, 0.028, 0.19, 3200, 'bandpass', 2.6);
-  playTone(460, 0.0, 0.12, 'sawtooth', 0.11, 210);
-  playTone(148, 0.0, 0.20, 'sine', 0.19, 58);
-  // Rapid shaft twang vibration ("드르르!")
-  playTone(340, 0.04, 0.34, 'triangle', 0.09, 280);
-  playNoiseBurst(0.055, 0.014, 0.08, 5200, 'highpass', 2.2);
-  playNoiseBurst(0.11, 0.012, 0.06, 4800, 'highpass', 2.2);
-  playNoiseBurst(0.165, 0.010, 0.045, 4400, 'highpass', 2.2);
-  const f = 330 + Math.min(6, lockedVal) * 44;
-  playTone(f, 0.12, 0.45, 'sine', 0.075, f * 0.98);
+/** Compatibility aliases for DEX exports */
+export function playDexPierceStep(stepVal = 2, maxVal = 6) {
+  playDexBowDraw(stepVal, maxVal);
 }
 
-/** CON Heartbeat & Chain Break: heavy lub-dub thump + iron chain snap + golden core chime */
+export function playDexArrowDeflect(lockedVal = 1) {
+  playDexArrowRelease(true);
+  setTimeout(() => playDexArrowThud(lockedVal, false), 190);
+}
+
+/** CON Medieval Heartbeat & Iron Chain Break: heavy lub-dub ("두근—") + wrought-iron clank-snap ("철컥—") */
 export function playConChainBreak(stepVal = 2, maxVal = 6) {
   if (!enabled) return;
-  const ladder = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25];
-  const idx = Math.max(0, Math.min(ladder.length - 1, Math.round(stepVal) - 1));
   const t = Math.max(0, Math.min(1, (stepVal - 1) / Math.max(1, maxVal - 1)));
-  const f = ladder[idx];
 
-  // Heavy double heartbeat thud ("쿵-쿵!")
-  playTone(58 + t * 8, 0.0, 0.18, 'sine', 0.18 + t * 0.07, 30);
-  playTone(54 + t * 6, 0.11, 0.26, 'sine', 0.19 + t * 0.06, 26);
-  // Metallic chain link snap & whip
-  playNoiseBurst(0.10, 0.042, 0.16 + t * 0.06, 2400 + t * 1400, 'bandpass', 2.2);
-  playNoiseBurst(0.11, 0.022, 0.14 + t * 0.06, 5400, 'highpass', 1.6);
-  playTone(920 + t * 480, 0.10, 0.28, 'triangle', 0.09 + t * 0.04, 580 + t * 320);
-  // Rising warm amber brass-core chord
-  playTone(f, 0.12, 0.56 + t * 0.22, 'triangle', 0.11 + t * 0.06, f);
-  playTone(f * 1.5, 0.14, 0.50 + t * 0.22, 'sine', 0.07 + t * 0.05, f * 1.5);
+  // Heavy deep medieval heartbeat ("두근—")
+  playTone(56 + t * 6, 0.0, 0.19, 'sine', 0.19 + t * 0.05, 28);
+  playTone(52 + t * 5, 0.13, 0.28, 'sine', 0.20 + t * 0.04, 24);
+
+  // Heavy wrought-iron chain tension clank & snap ("철컥— 쨍!")
+  playNoiseBurst(0.11, 0.036, 0.16 + t * 0.05, 2100 + t * 900, 'bandpass', 2.4);
+  playNoiseBurst(0.12, 0.022, 0.13 + t * 0.05, 4800, 'highpass', 1.8);
+  const fIron = 780 + t * 340;
+  playTone(fIron, 0.11, 0.34 + t * 0.14, 'triangle', 0.11, fIron * 0.94);
+  playTone(fIron * 2.17, 0.112, 0.28 + t * 0.12, 'sine', 0.075, fIron * 2.12);
+  playTone(fIron * 3.41, 0.115, 0.20, 'sine', 0.045, fIron * 3.35);
+  // Falling iron chain link rattle
+  playNoiseBurst(0.22, 0.024, 0.08, 3200, 'bandpass', 3.0);
+  playNoiseBurst(0.27, 0.020, 0.06, 2800, 'bandpass', 3.0);
 
   if (stepVal >= maxVal) {
-    // Max 6 all chains shattered — golden supernova chord!
-    playTone(261.63, 0.14, 1.05, 'triangle', 0.11, 261.63);
-    playTone(392.0, 0.16, 1.05, 'sine', 0.11, 392.0);
-    playTone(523.25, 0.18, 1.10, 'triangle', 0.12, 523.25);
-    playTone(783.99, 0.22, 1.05, 'sine', 0.10, 783.99);
+    // All 6 iron chains shattered — deep medieval bronze-iron gong resonance
+    playTone(130.81, 0.14, 1.05, 'triangle', 0.14, 129.5);
+    playTone(196.0, 0.16, 1.00, 'sine', 0.11, 195.0);
+    playTone(261.63, 0.18, 1.05, 'triangle', 0.11, 261.0);
+    playTone(523.25, 0.20, 0.92, 'sine', 0.08, 522.0);
   }
 }
 
-/** CON Stop tension: chain strains taut, sparks, and holds without snapping */
+/** CON Stop tension: heavy heartbeat + taut iron chain groan/sparks that refuses to snap and settles heavily */
 export function playConChainStrain(lockedVal = 1) {
   if (!enabled) return;
-  playTone(56, 0.0, 0.20, 'sine', 0.20, 34);
-  // High metallic tension creak + friction sparks
-  playTone(180, 0.04, 0.34, 'sawtooth', 0.075, 290);
-  playNoiseBurst(0.06, 0.16, 0.10, 3200, 'bandpass', 2.8);
-  // Heavy dull recoil settle (chain holds!)
-  playTone(78, 0.24, 0.32, 'sine', 0.18, 36);
-  playNoiseBurst(0.24, 0.045, 0.13, 1400, 'bandpass', 2.0);
-  const f = 196 + Math.min(6, lockedVal) * 24;
-  playTone(f, 0.26, 0.55, 'triangle', 0.07, f * 0.96);
+  playTone(54, 0.0, 0.20, 'sine', 0.21, 30);
+  // Taut iron chain scrape + spark crackles
+  playTone(155, 0.04, 0.30, 'sawtooth', 0.065, 225);
+  playNoiseBurst(0.05, 0.18, 0.11, 2600, 'bandpass', 3.4);
+  playNoiseBurst(0.12, 0.022, 0.09, 5400, 'highpass', 2.0);
+  // Heavy dull iron clunk settle (chain holds!)
+  playTone(72, 0.26, 0.30, 'sine', 0.20, 32);
+  playTone(340, 0.26, 0.16, 'triangle', 0.085, 240);
+  playNoiseBurst(0.26, 0.040, 0.13, 1200, 'bandpass', 1.8);
 }
 
 /** INT Cipher Ring Lock: crisp clockwork "찰칵!" + cumulative ascending cyan harmonic stack */

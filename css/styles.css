@@ -4087,6 +4087,97 @@ textarea { resize: vertical; line-height: 1.4; }
   opacity: 0.68;
 }
 
+/* Sequential Manual-Click Cutscene HUD (Pinned Die Badges, Top-Right Skip, Bottom Prompt) */
+.impact-overlay.is-cinema-stat .cinema-letterbox.top {
+  justify-content: space-between;
+}
+.impact-overlay.is-cinema-stat .cinema-letterbox.bottom {
+  justify-content: center;
+}
+.cinema-pinned-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.cinema-pinned-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(16, 20, 28, 0.88);
+  border: 1.5px solid var(--stat-accent, rgba(255, 255, 255, 0.35));
+  color: #f8fafc;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
+  animation: cinemaChipPop 0.28s cubic-bezier(0.16, 1.35, 0.3, 1);
+}
+.cinema-pinned-chip .cp-idx {
+  font-size: 0.66rem;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.62);
+}
+.cinema-pinned-chip .cp-val {
+  font-size: 0.92rem;
+  font-weight: 900;
+  color: #ffffff;
+}
+.cinema-pinned-chip.is-max {
+  border-color: #fde68a;
+  background: rgba(68, 42, 10, 0.92);
+  box-shadow: 0 0 18px rgba(253, 224, 71, 0.42);
+}
+.cinema-pinned-chip.dropped {
+  opacity: 0.52;
+  text-decoration: line-through;
+}
+
+.cinema-skip-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: rgba(20, 24, 34, 0.78);
+  color: rgba(255, 255, 255, 0.86);
+  font-family: var(--font-sans, inherit);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.cinema-skip-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.55);
+  color: #ffffff;
+}
+
+.cinema-wait-prompt {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.88);
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+  pointer-events: none;
+}
+.cinema-wait-prompt.visible {
+  opacity: 1;
+  transform: translateY(0);
+  animation: cinemaWaitPulse 1.5s ease-in-out infinite;
+}
+.impact-overlay.is-cinema-stat .cinema-skip-hint {
+  position: absolute;
+  right: 24px;
+}
+@keyframes cinemaWaitPulse {
+  0%, 100% { opacity: 0.62; }
+  50% { opacity: 1; }
+}
+
 
 
 

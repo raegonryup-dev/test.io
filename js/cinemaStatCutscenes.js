@@ -22,8 +22,9 @@ import {
   playWisClockIntro,
   playWisClockTick,
   playWisClockLockStall,
-  playDexPierceStep,
-  playDexArrowDeflect,
+  playDexBowDraw,
+  playDexArrowRelease,
+  playDexArrowThud,
   playConChainBreak,
   playConChainStrain,
   playIntRingLock,
@@ -32,7 +33,7 @@ import {
   playChaSpotlightFizzle,
   playCutsceneMergeBurst,
   playOutcomeSound,
-} from './soundFx.js?v=vtt20';
+} from './soundFx.js?v=vtt21';
 
 // ============================================================================
 // ADJUSTABLE TIMING CONSTANTS & STAT METADATA (NODE-SAFE EXPORTS)
@@ -40,19 +41,19 @@ import {
 export const WIS_STEP_INTERVAL_MS = 1500; // Adjustable WIS clock tick cadence (~1.5s)
 
 export const STAT_TIMING = {
-  STR: { introMs: 580, holdStartMs: 360, stepMs: 960, tensionMs: 1180, maxFinaleMs: 1150, staggerMs: 130 },
-  WIS: { introMs: 580, holdStartMs: 620, stepMs: WIS_STEP_INTERVAL_MS, tensionMs: 940, maxFinaleMs: 1200, staggerMs: 160 },
-  DEX: { introMs: 480, holdStartMs: 340, stepMs: 560, tensionMs: 840, maxFinaleMs: 1050, staggerMs: 110 },
-  CON: { introMs: 560, holdStartMs: 380, stepMs: 820, tensionMs: 960, maxFinaleMs: 1150, staggerMs: 140 },
-  INT: { introMs: 520, holdStartMs: 360, stepMs: 680, tensionMs: 880, maxFinaleMs: 1100, staggerMs: 130 },
-  CHA: { introMs: 540, holdStartMs: 380, stepMs: 740, tensionMs: 920, maxFinaleMs: 1150, staggerMs: 140 },
+  STR: { introMs: 360, holdStartMs: 360, stepMs: 720, tensionMs: 820, maxFinaleMs: 920, confirmMs: 560, transitionMs: 260, staggerMs: 130 },
+  WIS: { introMs: 360, holdStartMs: 620, stepMs: WIS_STEP_INTERVAL_MS, animStepMs: 560, tensionMs: 760, maxFinaleMs: 960, confirmMs: 560, transitionMs: 260, staggerMs: 160 },
+  DEX: { introMs: 340, holdStartMs: 340, stepMs: 460, tensionMs: 960, maxFinaleMs: 980, confirmMs: 620, transitionMs: 260, staggerMs: 110 },
+  CON: { introMs: 360, holdStartMs: 380, stepMs: 640, tensionMs: 820, maxFinaleMs: 940, confirmMs: 560, transitionMs: 260, staggerMs: 140 },
+  INT: { introMs: 340, holdStartMs: 360, stepMs: 540, tensionMs: 760, maxFinaleMs: 900, confirmMs: 540, transitionMs: 260, staggerMs: 130 },
+  CHA: { introMs: 360, holdStartMs: 380, stepMs: 560, tensionMs: 780, maxFinaleMs: 920, confirmMs: 540, transitionMs: 260, staggerMs: 140 },
 };
 
 export const STAT_META = {
-  STR: { primary: '#E53935', accent: '#FF6D00', light: '#FFAB40', bg0: '#240b07', bg1: '#070303', title: '대장간 강화', symbol: '⚒' },
+  STR: { primary: '#C84B28', accent: '#E88A38', light: '#FFE0B2', bg0: '#1c0f0a', bg1: '#070403', title: '대장간 강화', symbol: '⚒' },
   WIS: { primary: '#8E24AA', accent: '#CE93D8', light: '#F3E5F5', bg0: '#190a29', bg1: '#05030a', title: '마법진 시계', symbol: '👁' },
-  DEX: { primary: '#00C853', accent: '#69F0AE', light: '#E8F5E9', bg0: '#041f12', bg1: '#020806', title: '연속 관통', symbol: '➴' },
-  CON: { primary: '#FF8F00', accent: '#FFD54F', light: '#FFF8E1', bg0: '#241305', bg1: '#080402', title: '사슬 해제', symbol: '🛡' },
+  DEX: { primary: '#2E7D32', accent: '#A5D6A7', light: '#F5EFE0', bg0: '#17130d', bg1: '#080604', title: '궁술 과녁', symbol: '◎' },
+  CON: { primary: '#B4691E', accent: '#D8A352', light: '#F5E6CC', bg0: '#18110b', bg1: '#070504', title: '사슬 해제', symbol: '🛡' },
   INT: { primary: '#00B8D4', accent: '#80DEEA', light: '#E0F7FA', bg0: '#041a24', bg1: '#02060a', title: '고대 암호 링', symbol: '⚙' },
   CHA: { primary: '#FFB300', accent: '#FFE082', light: '#FFFDE7', bg0: '#211806', bg1: '#050402', title: '스포트라이트', symbol: '♛' },
 };
@@ -327,6 +328,266 @@ export function sampleStatTrackState(track, globalMs) {
   };
 }
 
+/**
+ * Pure deterministic sequential manual-click session builder (Node-safe).
+ * Plays 1 die at a time full-screen centered; every step is triggered manually by click / Space / Enter
+ * with strict Input Lock during animations.
+ */
+export function createSequentialStatSession(statKey = 'STR', diceList = [], sides = 6) {
+  const key = STAT_TIMING[statKey] ? statKey : 'STR';
+  const cfg = STAT_TIMING[key];
+  const safeList = diceList.length > 0 ? diceList.slice(0, 4) : [{ value: 1, kept: true }];
+  const maxFace = Math.max(2, Math.round(Number(sides) || 6));
+  const baseStepDur = cfg.animStepMs || cfg.stepMs;
+  const effStepMs = maxFace <= 6 ? baseStepDur : Math.round(Math.max(220, baseStepDur * (6 / maxFace)));
+
+  const dicePlans = safeList.map((d, idx) => {
+    const rawVal = Math.round(Number(d?.value) || 1);
+    const targetVal = clamp(rawVal, 1, Math.max(maxFace, rawVal));
+    const isMaxRoll = targetVal >= maxFace;
+    const steps = [];
+
+    for (let stepVal = 2; stepVal <= targetVal; stepVal += 1) {
+      const isMaxStep = isMaxRoll && stepVal === targetVal;
+      steps.push({
+        index: steps.length,
+        type: 'advance',
+        fromVal: stepVal - 1,
+        toVal: stepVal,
+        isMaxStep,
+        durMs: isMaxStep ? Math.max(effStepMs, cfg.maxFinaleMs) : effStepMs,
+      });
+    }
+
+    if (!isMaxRoll) {
+      steps.push({
+        index: steps.length,
+        type: 'tension',
+        fromVal: targetVal,
+        toVal: targetVal,
+        isMaxStep: false,
+        durMs: cfg.tensionMs,
+      });
+    }
+
+    return {
+      idx,
+      statKey: key,
+      targetVal,
+      kept: d?.kept !== false,
+      maxFace,
+      isMaxRoll,
+      currentVal: 1,
+      confirmed: false,
+      maxStartMs: null,
+      steps,
+    };
+  });
+
+  return {
+    statKey: key,
+    cfg,
+    dicePlans,
+    activeDieIdx: 0,
+    stepIdx: -1,
+    activeStep: null,
+    phase: 'intro', // intro -> waiting -> animating -> die_confirm -> transition -> merge -> finale
+    phaseStartMs: 0,
+    stepStartMs: 0,
+    confirmedDice: [],
+    mergeDurMs: dicePlans.length > 1 ? 460 : 220,
+    stepFlags: { windup: false, hit: false, release: false, thud: false },
+  };
+}
+
+/**
+ * Attempts to trigger the next manual action step.
+ * Enforces strict Input Lock: ignores input unless session.phase === 'waiting'.
+ */
+export function triggerNextStep(session, nowMs = 0) {
+  if (!session || session.phase !== 'waiting') {
+    return { accepted: false, reason: 'input_locked' };
+  }
+  const die = session.dicePlans[session.activeDieIdx];
+  if (!die) return { accepted: false, reason: 'no_active_die' };
+  const nextIdx = session.stepIdx + 1;
+  if (nextIdx >= die.steps.length) {
+    return { accepted: false, reason: 'no_more_steps' };
+  }
+  const step = die.steps[nextIdx];
+  session.stepIdx = nextIdx;
+  session.activeStep = step;
+  session.phase = 'animating';
+  session.phaseStartMs = nowMs;
+  session.stepStartMs = nowMs;
+  session.stepFlags = { windup: false, hit: false, release: false, thud: false };
+  return { accepted: true, step, dieIdx: session.activeDieIdx, die };
+}
+
+/**
+ * Advances non-interactive phase transitions (intro -> waiting, animation end -> waiting / die_confirm,
+ * die_confirm -> transition -> next die, last die -> merge -> finale).
+ */
+export function advanceSessionState(session, nowMs = 0) {
+  const events = [];
+  if (!session) return events;
+  const die = session.dicePlans[session.activeDieIdx];
+  const cfg = session.cfg;
+
+  if (session.phase === 'intro') {
+    if (nowMs - session.phaseStartMs >= cfg.introMs) {
+      session.phase = 'waiting';
+      session.phaseStartMs = nowMs;
+      events.push({ type: 'waiting', dieIdx: session.activeDieIdx });
+    }
+  } else if (session.phase === 'animating' && session.activeStep && die) {
+    const step = session.activeStep;
+    const elapsed = nowMs - session.stepStartMs;
+    if (step.isMaxStep && die.maxStartMs === null) {
+      const sw = session.statKey === 'STR' ? 0.52 : 0.0;
+      if (elapsed >= step.durMs * sw) {
+        die.maxStartMs = session.stepStartMs + step.durMs * sw;
+      }
+    }
+    if (elapsed >= step.durMs) {
+      die.currentVal = step.toVal;
+      if (session.stepIdx < die.steps.length - 1) {
+        session.phase = 'waiting';
+        session.phaseStartMs = nowMs;
+        session.activeStep = null;
+        events.push({ type: 'waiting', dieIdx: session.activeDieIdx });
+      } else {
+        die.confirmed = true;
+        session.confirmedDice.push({
+          idx: die.idx,
+          value: die.targetVal,
+          kept: die.kept,
+          isMax: die.isMaxRoll,
+        });
+        session.phase = 'die_confirm';
+        session.phaseStartMs = nowMs;
+        events.push({ type: 'die_confirmed', dieIdx: session.activeDieIdx, die });
+      }
+    }
+  } else if (session.phase === 'die_confirm' && die) {
+    const holdMs = die.isMaxRoll ? Math.round((cfg.confirmMs || 560) * 1.25) : (cfg.confirmMs || 560);
+    if (nowMs - session.phaseStartMs >= holdMs) {
+      if (session.activeDieIdx < session.dicePlans.length - 1) {
+        session.phase = 'transition';
+        session.phaseStartMs = nowMs;
+        events.push({ type: 'transition', fromIdx: session.activeDieIdx, toIdx: session.activeDieIdx + 1 });
+      } else {
+        session.phase = 'merge';
+        session.phaseStartMs = nowMs;
+        events.push({ type: 'merge' });
+      }
+    }
+  } else if (session.phase === 'transition') {
+    if (nowMs - session.phaseStartMs >= (cfg.transitionMs || 260)) {
+      session.activeDieIdx += 1;
+      session.stepIdx = -1;
+      session.activeStep = null;
+      session.phase = 'waiting';
+      session.phaseStartMs = nowMs;
+      events.push({ type: 'next_die', dieIdx: session.activeDieIdx });
+    }
+  } else if (session.phase === 'merge') {
+    if (nowMs - session.phaseStartMs >= session.mergeDurMs) {
+      session.phase = 'finale';
+      session.phaseStartMs = nowMs;
+      events.push({ type: 'finale' });
+    }
+  }
+
+  return events;
+}
+
+/**
+ * Samples the active die's rendering state object (compatible with all 6 stat renderers).
+ */
+export function sampleSequentialTrackState(session, nowMs = 0) {
+  const die = session.dicePlans[session.activeDieIdx] || session.dicePlans[session.dicePlans.length - 1];
+  const maxFace = Math.max(2, die?.maxFace || 6);
+  const tierOf = (v) => clamp((v - 1) / Math.max(1, maxFace - 1), 0, 1);
+
+  let displayVal = die?.currentVal || 1;
+  let stepVal = displayVal;
+  let beatType = null;
+  let beatU = 0;
+  let beatElapsedMs = 0;
+  let isMaxFinale = Boolean(die?.isMaxRoll && die?.confirmed);
+  let maxElapsedMs = die?.maxStartMs !== null ? Math.max(0, nowMs - die.maxStartMs) : 0;
+  let isLocked = Boolean(die?.confirmed);
+  let shakeAmp = 0;
+
+  if (session.phase === 'animating' && session.activeStep) {
+    const b = session.activeStep;
+    const dt = Math.max(0, nowMs - session.stepStartMs);
+    const u = clamp(dt / Math.max(1, b.durMs), 0, 1);
+    beatType = b.type;
+    beatU = u;
+    beatElapsedMs = dt;
+
+    if (b.type === 'advance') {
+      stepVal = b.toVal;
+      const swapThreshold = session.statKey === 'STR' ? 0.52 : 0.0;
+      displayVal = u >= swapThreshold ? b.toVal : b.fromVal;
+      const tier = tierOf(b.toVal);
+
+      if (b.isMaxStep) {
+        if (u >= swapThreshold) {
+          isMaxFinale = true;
+          maxElapsedMs = Math.max(0, dt - b.durMs * swapThreshold);
+          isLocked = u >= 0.92;
+          const shakeStart = session.statKey === 'DEX' ? b.durMs * 0.46 : b.durMs * swapThreshold;
+          const shDt = dt - shakeStart;
+          if (shDt >= 0) {
+            shakeAmp = (14 + 6 * tier) * Math.exp(-shDt / 220);
+          }
+        }
+      } else {
+        const hitDt = dt - b.durMs * swapThreshold;
+        if (hitDt >= 0 && hitDt < 460) {
+          const baseAmp = session.statKey === 'DEX' ? (1.8 + tier * 3.8) : (3.5 + tier * 13.5);
+          shakeAmp = baseAmp * Math.exp(-hitDt / 130);
+        }
+      }
+    } else if (b.type === 'tension') {
+      stepVal = b.toVal;
+      displayVal = b.toVal;
+      isLocked = u >= 0.88;
+      const impactU = session.statKey === 'STR' ? 0.52 : (session.statKey === 'WIS' ? 0.08 : (session.statKey === 'DEX' ? 0.52 : 0.22));
+      const hitDt = dt - b.durMs * impactU;
+      if (hitDt >= 0 && hitDt < 480) {
+        shakeAmp = (7.0 + tierOf(b.toVal) * 5.0) * Math.exp(-hitDt / 135);
+      }
+    }
+  } else if (die?.confirmed) {
+    displayVal = die.targetVal;
+    stepVal = die.targetVal;
+    isLocked = true;
+    isMaxFinale = die.isMaxRoll;
+    if (die.isMaxRoll && die.maxStartMs !== null) {
+      maxElapsedMs = Math.max(0, nowMs - die.maxStartMs);
+    }
+  }
+
+  return {
+    phase: session.phase,
+    waitingForClick: session.phase === 'waiting',
+    displayVal,
+    stepVal,
+    tierNorm: tierOf(displayVal),
+    beatType,
+    beatU,
+    beatElapsedMs,
+    isMaxFinale,
+    maxElapsedMs,
+    isLocked,
+    shakeAmp,
+  };
+}
+
 // ============================================================================
 // SHARED 2D DRAWING PRIMITIVES (BROWSER DOM)
 // ============================================================================
@@ -372,42 +633,43 @@ function buildCritEmblemHtml(style) {
 }
 
 // ============================================================================
-// 1. STR — 대장간 강화 (#E53935, #FF6D00 / 모루와 망치)
+// 1. STR — 중세 대장간 강화 (낡은 철제 모루·망치, 어두운 용광로 불빛, 주황빛 불티)
 // ============================================================================
 const STR_HEAT_PALS = [
-  { bg0: '#191a22', bg1: '#302e38', top: '#44424e', edge: '#8b5e3c', num: '#ffdfb5', glow: '#FF6D00' }, // 1
-  { bg0: '#311212', bg1: '#641c18', top: '#80241e', edge: '#E53935', num: '#ffe6c6', glow: '#E53935' }, // 2
-  { bg0: '#4a140d', bg1: '#992616', top: '#c62828', edge: '#FF5722', num: '#fff3d1', glow: '#FF6D00' }, // 3
-  { bg0: '#5a1e08', bg1: '#c4420a', top: '#e65100', edge: '#FF6D00', num: '#fffbe6', glow: '#FF9100' }, // 4
-  { bg0: '#6e2e06', bg1: '#e66008', top: '#ff8f00', edge: '#FFD54F', num: '#ffffff', glow: '#FFC400' }, // 5
-  { bg0: '#8a480a', bg1: '#ff9100', top: '#ffd54f', edge: '#FFF8E1', num: '#ffffff', glow: '#FFF59D' }, // 6 MAX
+  { bg0: '#19181b', bg1: '#2d2a30', top: '#3c3940', edge: '#6d5849', num: '#e7d7c4', glow: '#b8561e' }, // 1 cold wrought iron
+  { bg0: '#291511', bg1: '#4d2318', top: '#632c1d', edge: '#9e3e20', num: '#f5dcc0', glow: '#c84b28' }, // 2 dull cherry iron
+  { bg0: '#3d190f', bg1: '#752f16', top: '#943b1b', edge: '#c85a24', num: '#ffebd0', glow: '#d96626' }, // 3 forged red-orange
+  { bg0: '#4a210c', bg1: '#944314', top: '#b85819', edge: '#e07b28', num: '#fff5e0', glow: '#e88a38' }, // 4 heated forge orange
+  { bg0: '#5a2d0b', bg1: '#b85d14', top: '#db791c', edge: '#f0a846', num: '#fffaf0', glow: '#f0a846' }, // 5 incandescent amber
+  { bg0: '#6e3c0e', bg1: '#d97b1e', top: '#f0a846', edge: '#ffe6b3', num: '#ffffff', glow: '#ffd180' }, // 6 MAX masterwork iron
 ];
 
 function renderStrPane(ctx, pane, track, st, fx, sec) {
   const { x, y, w, h } = pane;
   const cx = x + w * 0.5;
-  const unit = Math.min(w * 0.16, h * 0.145);
+  const unit = Math.min(w * 0.145, h * 0.145);
   const anvilTopY = y + h * 0.69;
-  const dieSize = unit * 1.46;
+  const dieSize = unit * 1.44;
   const heat = fx.heat || 0;
 
-  // Brick forge wall + glowing arched furnace
-  const fRad = Math.min(w * 0.34, h * 0.28);
-  const fBot = anvilTopY + unit * 0.1;
-  const fTop = Math.max(y + h * 0.14, fBot - fRad * 1.55);
+  // Soot-darkened medieval stone/brick forge wall with warm furnace firelight
+  const fRad = Math.min(w * 0.28, h * 0.28);
+  const fBot = anvilTopY + unit * 0.12;
+  const fTop = Math.max(y + h * 0.15, fBot - fRad * 1.52);
 
-  const wallGrad = ctx.createRadialGradient(cx, fBot - fRad * 0.5, fRad * 0.15, cx, y + h * 0.5, Math.max(w, h) * 0.72);
-  wallGrad.addColorStop(0, `rgba(${135 + Math.round(heat * 80)}, ${34 + Math.round(heat * 36)}, 14, 1)`);
-  wallGrad.addColorStop(0.45, '#260b07');
-  wallGrad.addColorStop(1, '#060303');
+  const wallGrad = ctx.createRadialGradient(cx, fBot - fRad * 0.45, fRad * 0.12, cx, y + h * 0.52, Math.max(w, h) * 0.72);
+  wallGrad.addColorStop(0, `rgba(${96 + Math.round(heat * 48)}, ${38 + Math.round(heat * 22)}, 18, 1)`);
+  wallGrad.addColorStop(0.38, '#1e110c');
+  wallGrad.addColorStop(0.76, '#110a08');
+  wallGrad.addColorStop(1, '#060403');
   ctx.fillStyle = wallGrad;
   ctx.fillRect(x, y, w, h);
 
-  // Subtle brick grid
-  const bh = Math.max(26, Math.round(unit * 0.52));
-  const bw = bh * 2;
-  ctx.strokeStyle = 'rgba(0,0,0,0.48)';
-  ctx.lineWidth = 1.5;
+  // Weathered masonry brick joints
+  const bh = Math.max(28, Math.round(unit * 0.52));
+  const bw = bh * 2.1;
+  ctx.strokeStyle = 'rgba(0,0,0,0.58)';
+  ctx.lineWidth = 1.8;
   for (let row = 0; row * bh < h * 0.74; row += 1) {
     const ry = y + row * bh;
     const off = (row % 2) * (bw * 0.5);
@@ -416,8 +678,8 @@ function renderStrPane(ctx, pane, track, st, fx, sec) {
     }
   }
 
-  // Arched furnace frame + blazing fire interior
-  const fPad = fRad * 0.16;
+  // Heavy stone-arched hearth & furnace interior
+  const fPad = fRad * 0.18;
   ctx.save();
   ctx.beginPath();
   ctx.moveTo(cx - fRad - fPad, fBot);
@@ -425,10 +687,10 @@ function renderStrPane(ctx, pane, track, st, fx, sec) {
   ctx.arc(cx, fTop + fRad, fRad + fPad, Math.PI, 0, false);
   ctx.lineTo(cx + fRad + fPad, fBot);
   ctx.closePath();
-  ctx.fillStyle = '#1b0e0b';
+  ctx.fillStyle = '#181210';
   ctx.fill();
-  ctx.strokeStyle = '#5c2314';
-  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = '#3b241a';
+  ctx.lineWidth = 3;
   ctx.stroke();
 
   ctx.beginPath();
@@ -439,55 +701,58 @@ function renderStrPane(ctx, pane, track, st, fx, sec) {
   ctx.closePath();
   ctx.clip();
 
-  const flicker = 0.88 + 0.12 * Math.sin(sec * 9.5 + track.idx * 2.1);
-  const fg = ctx.createRadialGradient(cx, fBot - 8, fRad * 0.08, cx, fBot - fRad * 0.35, fRad * 1.45);
-  fg.addColorStop(0, '#FFFDE7');
-  fg.addColorStop(0.24, '#FFD54F');
-  fg.addColorStop(0.55, '#FF6D00');
-  fg.addColorStop(0.84, '#B71C1C');
-  fg.addColorStop(1, '#260605');
+  const flicker = 0.88 + 0.12 * Math.sin(sec * 8.2 + track.idx * 2.1);
+  const fg = ctx.createRadialGradient(cx, fBot - 8, fRad * 0.08, cx, fBot - fRad * 0.35, fRad * 1.42);
+  fg.addColorStop(0, '#FFF3D1');
+  fg.addColorStop(0.24, '#F0A846');
+  fg.addColorStop(0.54, '#C84B28');
+  fg.addColorStop(0.84, '#5E1810');
+  fg.addColorStop(1, '#1A0706');
   ctx.fillStyle = fg;
   ctx.fillRect(cx - fRad, fTop, fRad * 2, fBot - fTop + 10);
 
   if (heat > 0.05 || st.isMaxFinale) {
-    ctx.fillStyle = `rgba(255, 245, 200, ${Math.min(0.55, (heat + (st.isMaxFinale ? 0.45 : 0)) * 0.35)})`;
+    ctx.fillStyle = `rgba(255, 224, 168, ${Math.min(0.36, (heat + (st.isMaxFinale ? 0.35 : 0)) * 0.24)})`;
     ctx.fillRect(cx - fRad, fTop, fRad * 2, fBot - fTop + 10);
   }
 
-  // Flickering flame tongues + jagged coals + crisp grates
+  // Natural hearth flames + dark glowing coals + iron grate bars
   for (let i = -2; i <= 2; i += 1) {
-    const flx = cx + i * fRad * 0.30 + Math.sin(sec * 7 + i * 2) * 6;
-    const flh = fRad * (0.65 + 0.25 * flicker);
-    ctx.fillStyle = 'rgba(255, 236, 179, 0.32)';
+    const flx = cx + i * fRad * 0.28 + Math.sin(sec * 6.5 + i * 2) * 5;
+    const flh = fRad * (0.58 + 0.22 * flicker);
+    ctx.fillStyle = 'rgba(255, 214, 150, 0.26)';
     ctx.beginPath();
-    ctx.ellipse(flx, fBot - flh * 0.35, fRad * 0.16, flh * 0.55, 0, 0, Math.PI * 2);
+    ctx.ellipse(flx, fBot - flh * 0.34, fRad * 0.15, flh * 0.50, 0, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.fillStyle = 'rgba(18, 5, 4, 0.88)';
+  ctx.fillStyle = 'rgba(16, 7, 5, 0.90)';
   ctx.beginPath();
   ctx.moveTo(cx - fRad, fBot + 6);
   for (let sx = -fRad; sx <= fRad; sx += 18) {
-    ctx.lineTo(cx + sx, fBot - 10 - Math.abs(Math.sin(sx * 0.08) * 16));
+    ctx.lineTo(cx + sx, fBot - 10 - Math.abs(Math.sin(sx * 0.08) * 15));
   }
   ctx.lineTo(cx + fRad, fBot + 6);
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = 'rgba(18, 6, 5, 0.72)';
+  ctx.fillStyle = 'rgba(18, 10, 8, 0.78)';
   for (const gx of [-0.46, 0.46]) ctx.fillRect(cx + gx * fRad - 4, fTop, 8, fBot - fTop);
   ctx.fillRect(cx - fRad, fBot - fRad * 0.38, fRad * 2, 7);
   ctx.restore();
 
-  // Floor below anvil
-  ctx.fillStyle = '#120705';
+  // Dark dirt/stone forge floor below anvil
+  ctx.fillStyle = '#0e0806';
   ctx.fillRect(x, anvilTopY + unit * 0.15, w, h);
 
-  // Sculpted Iron Anvil + Oak Stump
+  // Weathered Heavy Iron Anvil + Banded Oak Stump
   const halfW = unit * 2.15;
-  ctx.fillStyle = '#25120a';
+  ctx.fillStyle = '#24140c';
   ctx.fillRect(cx - unit * 1.18, anvilTopY + unit * 1.05, unit * 2.36, h);
-  ctx.fillStyle = '#8d5524';
+  ctx.fillStyle = '#4a3222';
   ctx.fillRect(cx - unit * 1.24, anvilTopY + unit * 1.32, unit * 2.48, unit * 0.14);
+  ctx.strokeStyle = '#140c08';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(cx - unit * 1.24, anvilTopY + unit * 1.32, unit * 2.48, unit * 0.14);
 
   ctx.save();
   ctx.beginPath();
@@ -502,47 +767,45 @@ function renderStrPane(ctx, pane, track, st, fx, sec) {
   ctx.quadraticCurveTo(cx - halfW * 0.44, anvilTopY + unit * 0.46, cx - halfW * 0.84, anvilTopY + unit * 0.34);
   ctx.closePath();
   const anvG = ctx.createLinearGradient(cx, anvilTopY, cx, anvilTopY + unit * 1.12);
-  anvG.addColorStop(0, '#443d44');
-  anvG.addColorStop(0.25, '#211f28');
-  anvG.addColorStop(1, '#100f15');
+  anvG.addColorStop(0, '#3e3a3f');
+  anvG.addColorStop(0.28, '#232025');
+  anvG.addColorStop(1, '#111014');
   ctx.fillStyle = anvG;
   ctx.fill();
-  ctx.strokeStyle = heat > 0.1 ? '#FFAB40' : 'rgba(255, 109, 0, 0.42)';
-  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = heat > 0.12 ? 'rgba(232, 138, 56, 0.72)' : 'rgba(130, 92, 68, 0.38)';
+  ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Heated top steel face highlight
-  ctx.fillStyle = `rgba(255, 213, 79, ${0.42 + heat * 0.55})`;
-  ctx.fillRect(cx - halfW * 0.68, anvilTopY, halfW * 1.60, Math.max(4, unit * 0.08));
+  // Warm firelight sheen along hammered anvil face
+  ctx.fillStyle = `rgba(235, 165, 85, ${0.26 + heat * 0.38})`;
+  ctx.fillRect(cx - halfW * 0.68, anvilTopY, halfW * 1.60, Math.max(4, unit * 0.07));
   ctx.restore();
 
-  // Expanding molten anvil ring
+  // Subtle heated air shock ring on anvil strike (no harsh neon)
   if (fx.ringProg >= 0 && fx.ringProg < 1) {
-    const a = (1 - fx.ringProg) * 0.92;
+    const a = (1 - fx.ringProg) * 0.56;
     ctx.save();
-    ctx.strokeStyle = st.isMaxFinale ? `rgba(255, 245, 157, ${a})` : `rgba(255, 109, 0, ${a})`;
-    ctx.shadowColor = '#FF6D00';
-    ctx.shadowBlur = 16;
-    ctx.lineWidth = Math.max(2, 6 * (1 - fx.ringProg * 0.6));
+    ctx.strokeStyle = st.isMaxFinale ? `rgba(255, 224, 150, ${a})` : `rgba(232, 138, 56, ${a})`;
+    ctx.lineWidth = Math.max(1.5, 4 * (1 - fx.ringProg * 0.6));
     ctx.beginPath();
-    ctx.ellipse(cx, anvilTopY + 3, unit * (0.6 + easeOutCubic(fx.ringProg) * 2.4), unit * (0.14 + easeOutCubic(fx.ringProg) * 0.22), 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, anvilTopY + 3, unit * (0.55 + easeOutCubic(fx.ringProg) * 2.1), unit * (0.12 + easeOutCubic(fx.ringProg) * 0.18), 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
 
-  // Uniform-Face Forged Die (EVERY face shows the exact same number!)
+  // Uniform-Face Forged Iron Die (EVERY face shows the exact same number!)
   let squashY = 1.0;
   if ((st.beatType === 'advance' || st.beatType === 'tension') && st.beatU >= 0.52 && st.beatU < 0.80) {
     const sq = (st.beatU - 0.52) / 0.28;
-    squashY = 1.0 - 0.18 * Math.exp(-sq * 7) * Math.cos(sq * 18);
+    squashY = 1.0 - 0.15 * Math.exp(-sq * 7) * Math.cos(sq * 18);
   }
   const pIdx = clamp(Math.round(st.tierNorm * (STR_HEAT_PALS.length - 1)), 0, STR_HEAT_PALS.length - 1);
   const pal = STR_HEAT_PALS[pIdx];
-  const dw = dieSize * (squashY < 0.99 ? 1 + (1 - squashY) * 0.42 : 1);
+  const dw = dieSize * (squashY < 0.99 ? 1 + (1 - squashY) * 0.36 : 1);
   const dh = dieSize * squashY;
   const dx0 = cx - dw * 0.5;
   const dy0 = anvilTopY + 2 - dh;
-  const corner = dieSize * 0.14;
+  const corner = dieSize * 0.12;
 
   // Quench steam wisps during unchanged stop-tension lift
   if (st.beatType === 'tension' && st.beatU >= 0.56) {
@@ -551,7 +814,7 @@ function renderStrPane(ctx, pane, track, st, fx, sec) {
     for (let s = -2; s <= 2; s += 1) {
       const sx = cx + s * dieSize * 0.24 + Math.sin(sec * 6 + s) * 8;
       const sy = dy0 - su * unit * 1.15 - Math.abs(s) * 8;
-      ctx.fillStyle = `rgba(210, 220, 232, ${(1 - su) * 0.28})`;
+      ctx.fillStyle = `rgba(195, 200, 208, ${(1 - su) * 0.26})`;
       ctx.beginPath();
       ctx.arc(sx, sy, unit * (0.20 + su * 0.28), 0, Math.PI * 2);
       ctx.fill();
@@ -559,24 +822,24 @@ function renderStrPane(ctx, pane, track, st, fx, sec) {
     ctx.restore();
   }
 
-  // Radiant MAX 6 masterwork aura behind die
+  // Warm incandescent heat aura on MAX 6
   if (st.isMaxFinale) {
-    const pulse = 0.82 + 0.18 * Math.sin(sec * 12);
-    const mg = ctx.createRadialGradient(cx, dy0 + dh * 0.5, dieSize * 0.15, cx, dy0 + dh * 0.5, dieSize * 1.75);
-    mg.addColorStop(0, `rgba(255, 248, 225, ${0.65 * pulse})`);
-    mg.addColorStop(0.42, `rgba(255, 109, 0, ${0.42 * pulse})`);
-    mg.addColorStop(1, 'rgba(229, 57, 53, 0)');
+    const pulse = 0.85 + 0.15 * Math.sin(sec * 10);
+    const mg = ctx.createRadialGradient(cx, dy0 + dh * 0.5, dieSize * 0.18, cx, dy0 + dh * 0.5, dieSize * 1.45);
+    mg.addColorStop(0, `rgba(255, 232, 180, ${0.42 * pulse})`);
+    mg.addColorStop(0.45, `rgba(220, 110, 35, ${0.24 * pulse})`);
+    mg.addColorStop(1, 'rgba(180, 60, 20, 0)');
     ctx.fillStyle = mg;
     ctx.beginPath();
-    ctx.arc(cx, dy0 + dh * 0.5, dieSize * 1.75, 0, Math.PI * 2);
+    ctx.arc(cx, dy0 + dh * 0.5, dieSize * 1.45, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Die top bevel face (also bearing subtle matching numeral glimpse)
+  // Die top bevel face
   ctx.save();
   ctx.shadowColor = pal.glow;
-  ctx.shadowBlur = dieSize * (0.14 + st.tierNorm * 0.34);
-  const depthY = dieSize * 0.16;
+  ctx.shadowBlur = dieSize * (0.06 + st.tierNorm * 0.16);
+  const depthY = dieSize * 0.15;
   ctx.fillStyle = pal.top;
   ctx.beginPath();
   ctx.moveTo(dx0 + corner * 0.5, dy0);
@@ -586,28 +849,28 @@ function renderStrPane(ctx, pane, track, st, fx, sec) {
   ctx.closePath();
   ctx.fill();
   ctx.strokeStyle = pal.edge;
-  ctx.lineWidth = 1.8;
+  ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  // Main front beveled face
-  const faceG = ctx.createRadialGradient(cx - dw * 0.14, dy0 + dh * 0.25, dieSize * 0.06, cx, dy0 + dh * 0.5, dieSize * 0.78);
+  // Main forged iron front face
+  const faceG = ctx.createRadialGradient(cx - dw * 0.14, dy0 + dh * 0.25, dieSize * 0.06, cx, dy0 + dh * 0.5, dieSize * 0.80);
   faceG.addColorStop(0, pal.bg1);
   faceG.addColorStop(0.76, pal.bg0);
-  faceG.addColorStop(1, '#080403');
+  faceG.addColorStop(1, '#090605');
   drawRoundedRect(ctx, dx0, dy0, dw, dh, corner);
   ctx.fillStyle = faceG;
   ctx.fill();
   ctx.strokeStyle = pal.edge;
-  ctx.lineWidth = Math.max(2.4, dieSize * 0.032);
+  ctx.lineWidth = Math.max(2.2, dieSize * 0.028);
   ctx.stroke();
   ctx.shadowBlur = 0;
 
-  // Inner engraved frame + bold numeral
+  // Chiseled inner bevel & forged numeral
   const ins = dieSize * 0.11;
   drawRoundedRect(ctx, dx0 + ins, dy0 + ins, dw - ins * 2, dh - ins * 2, corner * 0.5);
-  ctx.strokeStyle = pal.glow;
-  ctx.globalAlpha = 0.45 + st.tierNorm * 0.50;
-  ctx.lineWidth = Math.max(1.5, dieSize * 0.018);
+  ctx.strokeStyle = pal.edge;
+  ctx.globalAlpha = 0.35 + st.tierNorm * 0.40;
+  ctx.lineWidth = Math.max(1.4, dieSize * 0.015);
   ctx.stroke();
   ctx.globalAlpha = 1;
 
@@ -616,17 +879,17 @@ function renderStrPane(ctx, pane, track, st, fx, sec) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.shadowColor = pal.glow;
-  ctx.shadowBlur = dieSize * (0.08 + st.tierNorm * 0.20);
-  ctx.fillStyle = 'rgba(0,0,0,0.88)';
+  ctx.shadowBlur = dieSize * (0.04 + st.tierNorm * 0.12);
+  ctx.fillStyle = 'rgba(0,0,0,0.92)';
   ctx.fillText(txt, cx + 3, dy0 + dh * 0.52 + 4);
   ctx.fillStyle = pal.num;
   ctx.strokeStyle = pal.edge;
-  ctx.lineWidth = Math.max(2.5, dieSize * 0.022);
+  ctx.lineWidth = Math.max(2.0, dieSize * 0.018);
   ctx.strokeText(txt, cx, dy0 + dh * 0.51);
   ctx.fillText(txt, cx, dy0 + dh * 0.51);
   ctx.restore();
 
-  // Giant Runic Sledgehammer swinging down to COMPLETELY COVER the pane, then lifting!
+  // Heavy Medieval Blacksmith Sledgehammer swinging down to cover the die, then lifting!
   if (st.beatType === 'advance' || st.beatType === 'tension') {
     const u = st.beatU;
     let hy = y - h * 0.5;
@@ -634,31 +897,31 @@ function renderStrPane(ctx, pane, track, st, fx, sec) {
     let scale = 1.0;
     let blur = 0;
     const coverY = y + h * 0.50;
-    if (u < 0.38) {
-      const wu = easeOutCubic(u / 0.38);
-      hy = lerp(y - h * 0.12, y - h * 0.26, wu);
-      hAngle = lerp(-0.04, -0.15, wu);
+    if (u < 0.36) {
+      const wu = easeOutCubic(u / 0.36);
+      hy = lerp(y - h * 0.12, y - h * 0.28, wu);
+      hAngle = lerp(-0.04, -0.14, wu);
     } else if (u < 0.52) {
-      const du = easeInCubic((u - 0.38) / 0.14);
-      hy = lerp(y - h * 0.26, coverY, du);
-      hAngle = lerp(-0.15, 0, du);
-      scale = lerp(1.0, 1.25, du);
+      const du = easeInCubic((u - 0.36) / 0.16);
+      hy = lerp(y - h * 0.28, coverY, du);
+      hAngle = lerp(-0.14, 0, du);
+      scale = lerp(1.0, 1.24, du);
       blur = du;
-    } else if (u < 0.61) {
-      hy = coverY + Math.sin(sec * 95) * 4;
+    } else if (u < 0.62) {
+      hy = coverY + Math.sin(sec * 95) * 3.5;
       hAngle = 0;
-      scale = 1.28;
-      blur = 0.25;
+      scale = 1.26;
+      blur = 0.20;
     } else if (u < 0.88) {
-      const lu = easeOutCubic((u - 0.61) / 0.27);
-      hy = lerp(coverY, y - h * 0.28, lu);
+      const lu = easeOutCubic((u - 0.62) / 0.26);
+      hy = lerp(coverY, y - h * 0.30, lu);
       hAngle = lerp(0, -0.08, lu);
-      scale = lerp(1.28, 1.0, lu);
+      scale = lerp(1.26, 1.0, lu);
     } else {
-      hy = y - h * 0.32;
+      hy = y - h * 0.36;
     }
 
-    const headW = w * 0.94 * scale;
+    const headW = Math.min(w * 0.88, h * 1.15) * scale;
     const headH = h * 0.72 * scale;
     if (hy + headH * 0.5 > y - 20) {
       ctx.save();
@@ -666,35 +929,39 @@ function renderStrPane(ctx, pane, track, st, fx, sec) {
       ctx.rotate(hAngle);
       if (blur > 0.05) {
         const smG = ctx.createLinearGradient(0, -headH * 1.1, 0, headH * 0.5);
-        smG.addColorStop(0, 'rgba(255, 109, 0, 0)');
-        smG.addColorStop(1, `rgba(255, 180, 70, ${0.32 * blur})`);
+        smG.addColorStop(0, 'rgba(200, 90, 30, 0)');
+        smG.addColorStop(1, `rgba(232, 138, 56, ${0.22 * blur})`);
         ctx.fillStyle = smG;
         ctx.fillRect(-headW * 0.48, -headH * 1.1, headW * 0.96, headH * 1.6);
       }
-      // Haft
-      ctx.fillStyle = '#3b1d10';
+      // Worn oak haft
+      ctx.fillStyle = '#361f12';
       ctx.fillRect(-headW * 0.08, -headH * 2.2, headW * 0.16, headH * 1.8);
-      // Colossal forged iron head covering the pane!
+      // Heavy weathered wrought-iron hammer head
       const hg = ctx.createLinearGradient(0, -headH * 0.5, 0, headH * 0.5);
-      hg.addColorStop(0, '#32303c');
-      hg.addColorStop(0.45, '#171720');
-      hg.addColorStop(0.88, '#361710');
-      hg.addColorStop(1, '#FF6D00');
+      hg.addColorStop(0, '#363338');
+      hg.addColorStop(0.45, '#1b191e');
+      hg.addColorStop(0.88, '#281812');
+      hg.addColorStop(1, '#7a3b1a');
       drawRoundedRect(ctx, -headW * 0.5, -headH * 0.5, headW, headH, 16);
       ctx.fillStyle = hg;
       ctx.fill();
-      ctx.strokeStyle = '#FFAB40';
-      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = '#6e4e38';
+      ctx.lineWidth = 3;
       ctx.stroke();
-      // Flank bronze straps + glowing cross rune
-      ctx.fillStyle = '#995c1e';
+
+      // Wrought-iron flank straps & rivets
+      ctx.fillStyle = '#473428';
       ctx.fillRect(-headW * 0.32, -headH * 0.5, headW * 0.055, headH);
       ctx.fillRect(headW * 0.265, -headH * 0.5, headW * 0.055, headH);
-      ctx.fillStyle = '#FF6D00';
-      ctx.shadowColor = '#FF6D00';
-      ctx.shadowBlur = 18;
-      ctx.fillRect(-headW * 0.05, -headH * 0.26, headW * 0.10, headH * 0.52);
-      ctx.fillRect(-headW * 0.16, -headH * 0.055, headW * 0.32, headH * 0.11);
+      ctx.fillStyle = '#8b6f5c';
+      for (const rx of [-headW * 0.292, headW * 0.292]) {
+        for (const ry of [-headH * 0.32, 0, headH * 0.32]) {
+          ctx.beginPath();
+          ctx.arc(rx, ry, 4.5, 0, FULL_CIRCLE);
+          ctx.fill();
+        }
+      }
       ctx.restore();
     }
   }
@@ -847,10 +1114,11 @@ function renderWisPane(ctx, pane, track, st, fx, sec) {
   ctx.fillStyle = bg;
   ctx.fillRect(x, y, w, h);
 
-  // Compute exact needle & swept lit angle
+  // Compute exact needle & swept lit angle (holds current displayVal cleanly between manual clicks)
   const targetA = valToAngle(track.targetVal);
-  let angle = WIS_START_ANGLE;
-  let litAngle = WIS_START_ANGLE + 0.04;
+  const restingA = valToAngle(st.displayVal);
+  let angle = restingA;
+  let litAngle = Math.max(WIS_START_ANGLE + 0.04, restingA);
   let barrierFlash = 0;
 
   if (st.isMaxFinale) {
@@ -1035,202 +1303,388 @@ function renderWisPane(ctx, pane, track, st, fx, sec) {
 }
 
 // ============================================================================
-// 3. DEX — 연속 관통 (#00C853, #69F0AE / 과녁과 화살)
+// 3. DEX — 중세 궁술 과녁 (짚·나무 테두리 원형 과녁, 1~6 동심원, 활시위 당김·발사·적중)
 // ============================================================================
+const ARCHERY_RINGS = [
+  { val: 1, fill: '#d6c39c', stroke: '#8c7248', text: '#2c1f10' }, // 1: outer woven straw
+  { val: 2, fill: '#35312c', stroke: '#5a5248', text: '#ede4d2' }, // 2: charcoal ring
+  { val: 3, fill: '#2c5138', stroke: '#4c7a58', text: '#f1f5ea' }, // 3: forest green
+  { val: 4, fill: '#2b4764', stroke: '#54789c', text: '#eef5fb' }, // 4: medieval slate blue
+  { val: 5, fill: '#9c2c24', stroke: '#c85046', text: '#fff5ee' }, // 5: crimson red
+  { val: 6, fill: '#d4a02c', stroke: '#f3d27a', text: '#241404' }, // 6: burnished gold bullseye
+];
+
 function renderDexPane(ctx, pane, track, st, fx, sec) {
   const { x, y, w, h } = pane;
   const cx = x + w * 0.5;
-  const cy = y + h * 0.50;
-  const unit = Math.min(w, h) * 0.24;
+  const cy = y + h * 0.51;
+  const maxFace = Math.min(6, Math.max(2, track.maxFace || 6));
 
-  // Deep emerald wind corridor backdrop
-  const bg = ctx.createRadialGradient(cx, cy, unit * 0.08, cx, cy, Math.max(w, h) * 0.72);
-  bg.addColorStop(0, st.isMaxFinale ? '#063d22' : '#042214');
-  bg.addColorStop(0.55, '#02100a');
-  bg.addColorStop(1, '#010504');
+  // Smooth zoom-in toward target center as draw level climbs 1 -> 6
+  let aimLevel = st.displayVal;
+  let drawPull = (st.displayVal - 1) / Math.max(1, maxFace - 1);
+  let bowTremorX = 0;
+  let bowTremorY = 0;
+  let arrowPhase = 'aiming'; // 'aiming' | 'flying' | 'embedded'
+  let arrowFlyU = 0;
+  let arrowVibSec = 0;
+
+  if (st.beatType === 'advance') {
+    const isMaxShot = st.isMaxFinale || (st.stepVal >= maxFace && track.isMaxRoll);
+    if (isMaxShot) {
+      // MAX 6: clean pull to dead-center bullseye -> release -> slam straight into 6!
+      if (st.beatU < 0.28) {
+        const u = easeOutCubic(st.beatU / 0.28);
+        aimLevel = lerp(Math.max(1, st.stepVal - 1), maxFace, u);
+        drawPull = clamp((aimLevel - 1) / Math.max(1, maxFace - 1), 0, 1);
+      } else if (st.beatU < 0.46) {
+        aimLevel = maxFace;
+        drawPull = lerp(1.0, 0.0, easeOutCubic((st.beatU - 0.28) / 0.18));
+        arrowPhase = 'flying';
+        arrowFlyU = easeInCubic((st.beatU - 0.28) / 0.18);
+      } else {
+        aimLevel = maxFace;
+        drawPull = 0;
+        arrowPhase = 'embedded';
+        arrowVibSec = ((st.beatU - 0.46) * (st.beatElapsedMs / Math.max(0.01, st.beatU))) / 1000;
+      }
+    } else {
+      const u = easeOutCubic(clamp(st.beatU / 0.72, 0, 1));
+      aimLevel = lerp(Math.max(1, st.stepVal - 1), st.stepVal, u);
+      drawPull = clamp((aimLevel - 1) / Math.max(1, maxFace - 1), 0, 1);
+      // Slight natural hand strain micro-sway at higher draw
+      const sway = (0.3 + drawPull * 1.4) * (1 - u * 0.4);
+      bowTremorX = Math.sin(sec * 24) * sway;
+      bowTremorY = Math.cos(sec * 19) * sway;
+    }
+  } else if (st.beatType === 'tension') {
+    // n < 6 stop click: tries to pull 1 ring tighter -> hits limit ("틱!") -> snaps loose ("핑—!") -> embeds ("퍽!")
+    const u = st.beatU;
+    if (u < 0.32) {
+      const tu = u / 0.32;
+      const push = tu < 0.55 ? easeOutCubic(tu / 0.55) * 0.45 : lerp(0.45, 0, easeOutBack((tu - 0.55) / 0.45));
+      aimLevel = st.displayVal + push;
+      drawPull = clamp((aimLevel - 1) / Math.max(1, maxFace - 1), 0, 1.05);
+      // Sharp limit twitch ("틱!")
+      const tw = tu > 0.42 ? Math.sin(tu * 82) * 7.5 : Math.sin(tu * 36) * 2.5;
+      bowTremorX = tw;
+      bowTremorY = Math.cos(tu * 68) * (tu > 0.42 ? 5.5 : 2.0);
+    } else if (u < 0.52) {
+      aimLevel = st.displayVal;
+      drawPull = lerp(drawPull, 0, easeOutCubic((u - 0.32) / 0.20));
+      arrowPhase = 'flying';
+      arrowFlyU = easeInCubic((u - 0.32) / 0.20);
+    } else {
+      aimLevel = st.displayVal;
+      drawPull = 0;
+      arrowPhase = 'embedded';
+      arrowVibSec = ((u - 0.52) * (st.beatElapsedMs / Math.max(0.01, u))) / 1000;
+    }
+  } else if (st.isLocked) {
+    aimLevel = track.targetVal;
+    drawPull = 0;
+    arrowPhase = 'embedded';
+    arrowVibSec = 0.8;
+  } else {
+    // Idle waiting between clicks: subtle archer breathing sway
+    const breath = 1.4 + drawPull * 2.4;
+    bowTremorX = Math.sin(sec * 3.1) * breath;
+    bowTremorY = Math.cos(sec * 2.3) * breath;
+  }
+
+  // Warm dusk medieval archery range backdrop
+  const bg = ctx.createRadialGradient(cx, cy * 0.88, Math.min(w, h) * 0.08, cx, cy, Math.max(w, h) * 0.78);
+  bg.addColorStop(0, '#2c2419');
+  bg.addColorStop(0.45, '#19140e');
+  bg.addColorStop(1, '#090705');
   ctx.fillStyle = bg;
   ctx.fillRect(x, y, w, h);
 
-  // High-speed 1-point perspective tunnel rails
+  // Distant timber range horizon & wooden A-frame target stand legs
+  const zoom = 1.0 + clamp((aimLevel - 1) / Math.max(1, maxFace - 1), 0, 1) * 0.38;
+  const baseR = Math.min(w, h) * 0.33 * zoom;
+
   ctx.save();
-  ctx.strokeStyle = `rgba(0, 200, 83, ${0.18 + st.tierNorm * 0.24})`;
-  ctx.lineWidth = 1.4;
+  ctx.translate(cx, cy);
+
+  // Wooden tripod stand behind straw target
+  ctx.strokeStyle = '#3d2817';
+  ctx.lineWidth = Math.max(10, baseR * 0.075);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-baseR * 0.42, baseR * 0.45);
+  ctx.lineTo(-baseR * 0.78, h * 0.65);
+  ctx.moveTo(baseR * 0.42, baseR * 0.45);
+  ctx.lineTo(baseR * 0.78, h * 0.65);
+  ctx.moveTo(0, -baseR * 0.95);
+  ctx.lineTo(0, -baseR * 1.18);
+  ctx.stroke();
+
+  // Subtle drop shadow behind circular straw target
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+  ctx.beginPath();
+  ctx.arc(8, 12, baseR * 1.10, 0, FULL_CIRCLE);
+  ctx.fill();
+
+  // Thick Medieval Turned Wooden Outer Frame Rim
+  const rimOuter = baseR * 1.08;
+  const rimGrad = ctx.createRadialGradient(-baseR * 0.2, -baseR * 0.25, baseR * 0.7, 0, 0, rimOuter);
+  rimGrad.addColorStop(0, '#785230');
+  rimGrad.addColorStop(0.75, '#4c3119');
+  rimGrad.addColorStop(1, '#2a1a0c');
+  ctx.fillStyle = rimGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, rimOuter, 0, FULL_CIRCLE);
+  ctx.fill();
+  ctx.strokeStyle = '#1e1108';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Iron rim rivets around wooden target hoop
+  ctx.fillStyle = '#322e2b';
   for (let i = 0; i < 12; i += 1) {
     const a = (i / 12) * FULL_CIRCLE;
-    const r0 = unit * 0.16;
-    const r1 = Math.max(w, h) * 0.85;
     ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
-    ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // Camera progress along targets 1..maxFace
-  let camDepth = st.displayVal;
-  if (st.beatType === 'advance') {
-    camDepth = lerp(Math.max(1, st.stepVal - 1), st.stepVal, easeOutCubic(Math.min(1, st.beatU / 0.55)));
-  } else if (st.beatType === 'tension') {
-    const u = st.beatU;
-    camDepth = st.displayVal + (u < 0.22 ? easeInCubic(u / 0.22) * 0.65 : 0.65 - easeOutCubic((u - 0.22) / 0.78) * 0.18);
-  }
-
-  // Render remaining lined-up glass rune target plates from back to front!
-  const maxFace = track.maxFace;
-  for (let plate = maxFace; plate >= 1; plate -= 1) {
-    const rel = plate - camDepth;
-    const isBroken = plate <= st.displayVal && !(st.beatType === 'advance' && plate === st.stepVal && st.beatU < 0.20);
-    if (isBroken || rel < -0.35) continue;
-
-    const persp = 1 / (1 + Math.max(-0.2, rel) * 0.62);
-    const pr = unit * 1.18 * persp;
-    const alpha = clamp(1.15 - rel * 0.22, 0.16, 1.0);
-    const isBlockedPlate = st.beatType === 'tension' && plate === st.displayVal + 1;
-
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.globalAlpha = alpha;
-
-    // Octagonal translucent glass-rune target plate
-    ctx.beginPath();
-    for (let k = 0; k < 8; k += 1) {
-      const a = (k / 8) * FULL_CIRCLE + Math.PI / 8;
-      const px = Math.cos(a) * pr;
-      const py = Math.sin(a) * pr;
-      if (k === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-    const pg = ctx.createRadialGradient(0, 0, pr * 0.08, 0, 0, pr);
-    pg.addColorStop(0, isBlockedPlate ? 'rgba(105, 240, 174, 0.34)' : 'rgba(0, 200, 83, 0.22)');
-    pg.addColorStop(0.75, 'rgba(6, 48, 28, 0.48)');
-    pg.addColorStop(1, 'rgba(105, 240, 174, 0.52)');
-    ctx.fillStyle = pg;
+    ctx.arc(Math.cos(a) * baseR * 1.035, Math.sin(a) * baseR * 1.035, Math.max(2.5, baseR * 0.014), 0, FULL_CIRCLE);
     ctx.fill();
-    ctx.strokeStyle = isBlockedPlate ? '#B9F6CA' : '#00C853';
-    ctx.lineWidth = Math.max(1.5, 3.2 * persp);
-    ctx.stroke();
+  }
 
-    // Bullseye target rings
-    ctx.strokeStyle = 'rgba(105, 240, 174, 0.55)';
-    ctx.lineWidth = Math.max(1, 1.8 * persp);
+  // 6 Classic Concentric Rings (Outermost = 1 .. Bullseye Center = 6)
+  const activeRingVal = clamp(Math.round(st.displayVal), 1, maxFace);
+  for (let rIdx = 0; rIdx < maxFace; rIdx += 1) {
+    const ringVal = rIdx + 1;
+    const frac = (maxFace - rIdx) / maxFace; // 1.0, 5/6, 4/6, 3/6, 2/6, 1/6
+    const rr = baseR * frac;
+    const def = ARCHERY_RINGS[rIdx % ARCHERY_RINGS.length];
+    const isCurrent = ringVal === activeRingVal;
+
+    ctx.fillStyle = def.fill;
     ctx.beginPath();
-    ctx.arc(0, 0, pr * 0.62, 0, FULL_CIRCLE);
-    ctx.stroke();
+    ctx.arc(0, 0, rr, 0, FULL_CIRCLE);
+    ctx.fill();
+
+    // Subtle woven straw concentric coils texture
+    ctx.strokeStyle = 'rgba(36, 24, 10, 0.14)';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.arc(0, 0, pr * 0.28, 0, FULL_CIRCLE);
+    ctx.arc(0, 0, rr * 0.94, 0, FULL_CIRCLE);
     ctx.stroke();
 
-    // Plate number badge at top of plate
-    ctx.fillStyle = '#E8F5E9';
-    ctx.font = `900 ${Math.max(13, Math.round(pr * 0.34))}px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(String(plate), 0, -pr * 0.45);
+    // Ring border + warm highlight on currently aimed ring!
+    ctx.strokeStyle = isCurrent ? '#FFF3C4' : def.stroke;
+    ctx.lineWidth = isCurrent ? Math.max(3, baseR * 0.018) : Math.max(1.4, baseR * 0.008);
+    if (isCurrent) {
+      ctx.save();
+      ctx.shadowColor = ringVal >= maxFace ? '#FFD54F' : '#A5D6A7';
+      ctx.shadowBlur = 12 + st.tierNorm * 10;
+      ctx.beginPath();
+      ctx.arc(0, 0, rr, 0, FULL_CIRCLE);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      ctx.beginPath();
+      ctx.arc(0, 0, rr, 0, FULL_CIRCLE);
+      ctx.stroke();
+    }
+  }
 
-    // Spiderweb fracture lines on blocked plate during stop-tension!
-    if (isBlockedPlate && st.beatU >= 0.20) {
-      const crU = clamp((st.beatU - 0.20) / 0.16, 0, 1);
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.shadowColor = '#69F0AE';
-      ctx.shadowBlur = 12;
-      ctx.lineWidth = 2.0;
-      for (let c = 0; c < 9; c += 1) {
-        const ca = (c / 9) * FULL_CIRCLE + 0.3;
-        const len = pr * (0.48 + (c % 3) * 0.18) * crU;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(ca) * len * 0.55, Math.sin(ca) * len * 0.55 + Math.sin(c * 4) * 8);
-        ctx.lineTo(Math.cos(ca + 0.12) * len, Math.sin(ca + 0.12) * len);
-        ctx.stroke();
+  // Crisp Ring Numerals 1, 2, 3, 4, 5, 6 printed clearly on each concentric ring!
+  const ringStep = baseR / maxFace;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let rIdx = 0; rIdx < maxFace; rIdx += 1) {
+    const ringVal = rIdx + 1;
+    const def = ARCHERY_RINGS[rIdx % ARCHERY_RINGS.length];
+    const isCurrent = ringVal === activeRingVal;
+    const midR = ringVal === maxFace ? 0 : (baseR - (rIdx + 0.5) * ringStep);
+    const fSize = Math.max(13, Math.round(ringStep * (ringVal === maxFace ? 0.85 : 0.62)));
+    ctx.font = `900 ${fSize}px Georgia, "Times New Roman", serif`;
+
+    if (ringVal === maxFace) {
+      ctx.fillStyle = def.text;
+      ctx.fillText(String(ringVal), 0, 1);
+    } else {
+      // Draw cleanly at top (-Y) and left (-X) so numbers remain unmistakable while aiming/zooming
+      ctx.fillStyle = isCurrent ? '#FFFFFF' : def.text;
+      if (isCurrent) {
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.9)';
+        ctx.shadowBlur = 6;
+        ctx.fillText(String(ringVal), 0, -midR);
+        ctx.fillText(String(ringVal), -midR, 0);
+        ctx.restore();
+      } else {
+        ctx.fillText(String(ringVal), 0, -midR);
+        ctx.globalAlpha = 0.72;
+        ctx.fillText(String(ringVal), -midR, 0);
+        ctx.globalAlpha = 1;
       }
     }
+  }
+
+  // Target landing point for the arrow on ring `targetVal` (slightly off-top-right for rings 1..5, dead center for 6!)
+  const ringRadiusFor = (val) => {
+    const v = clamp(val, 1, maxFace);
+    if (v >= maxFace) return 0;
+    return baseR - ((v - 0.5) * ringStep);
+  };
+  const impactAngle = -0.35; // clean upper-right quadrant so left/top ring labels stay unobstructed
+  const aimR = ringRadiusFor(aimLevel);
+  const aimX = Math.cos(impactAngle) * aimR + bowTremorX;
+  const aimY = Math.sin(impactAngle) * aimR + bowTremorY;
+  const landR = ringRadiusFor(track.targetVal);
+  const landX = Math.cos(impactAngle) * landR;
+  const landY = Math.sin(impactAngle) * landR;
+
+  // Aiming Sight Ring (narrows & brightens per click while aiming)
+  if (arrowPhase === 'aiming') {
+    const sightR = Math.max(12, ringStep * (0.48 - drawPull * 0.16));
+    ctx.save();
+    ctx.translate(aimX, aimY);
+    ctx.strokeStyle = st.beatType === 'tension' ? '#FFCC80' : '#E8F5E9';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, sightR, 0, FULL_CIRCLE);
+    ctx.stroke();
+    // Minimal hunter crosshairs
+    ctx.beginPath();
+    ctx.moveTo(-sightR - 7, 0); ctx.lineTo(-sightR * 0.45, 0);
+    ctx.moveTo(sightR * 0.45, 0); ctx.lineTo(sightR + 7, 0);
+    ctx.moveTo(0, -sightR - 7); ctx.lineTo(0, -sightR * 0.45);
+    ctx.moveTo(0, sightR * 0.45); ctx.lineTo(0, sightR + 7);
+    ctx.stroke();
+    ctx.fillStyle = st.beatType === 'tension' ? '#FFB74D' : '#69F0AE';
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.2, 0, FULL_CIRCLE);
+    ctx.fill();
     ctx.restore();
   }
 
-  // Stacked pierced step indicator pills along bottom-center of pane
-  const barW = Math.min(w * 0.72, 220);
-  const stepGap = barW / maxFace;
-  for (let p = 1; p <= maxFace; p += 1) {
-    const bx = cx - barW * 0.5 + (p - 0.5) * stepGap;
-    const by = y + h * 0.775;
-    const pierced = p <= st.displayVal;
-    ctx.fillStyle = pierced ? '#00C853' : 'rgba(105, 240, 174, 0.16)';
-    ctx.strokeStyle = pierced ? '#69F0AE' : 'rgba(105, 240, 174, 0.32)';
-    ctx.lineWidth = 1.6;
+  // Flying / Embedded Wooden Medieval Arrow!
+  if (arrowPhase === 'flying' || arrowPhase === 'embedded') {
+    const startX = w * 0.32;
+    const startY = h * 0.36;
+    const tipX = arrowPhase === 'flying' ? lerp(startX, landX, arrowFlyU) : landX;
+    const tipY = arrowPhase === 'flying' ? lerp(startY, landY, arrowFlyU) : landY;
+    const shaftLen = Math.min(w, h) * (arrowPhase === 'flying' ? lerp(0.36, 0.22, arrowFlyU) : 0.20);
+    const vib = arrowPhase === 'embedded'
+      ? Math.sin(arrowVibSec * 58) * Math.exp(-arrowVibSec * 4.2) * 14
+      : 0;
+    const tailX = tipX + shaftLen * 0.72 + vib;
+    const tailY = tipY + shaftLen * 0.62 - vib * 0.45;
+
+    ctx.save();
+    // Shadow cast onto straw target
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.46)';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(bx, by, pierced ? 7 : 5, 0, FULL_CIRCLE);
-    ctx.fill();
+    ctx.moveTo(tipX + 2, tipY + 4);
+    ctx.lineTo(tailX + 10, tailY + 14);
     ctx.stroke();
+
+    // Impact hole puncture ring on straw
+    if (arrowPhase === 'embedded') {
+      ctx.fillStyle = '#1b1108';
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, 5.5, 0, FULL_CIRCLE);
+      ctx.fill();
+    }
+
+    // Ash-wood arrow shaft
+    const shG = ctx.createLinearGradient(tipX, tipY, tailX, tailY);
+    shG.addColorStop(0, '#4e342e');
+    shG.addColorStop(0.5, '#a1887f');
+    shG.addColorStop(1, '#d7ccc8');
+    ctx.strokeStyle = shG;
+    ctx.lineWidth = 5.2;
+    ctx.beginPath();
+    ctx.moveTo(tipX, tipY);
+    ctx.lineTo(tailX, tailY);
+    ctx.stroke();
+
+    // Natural goose-feather fletching (dark forest green & cream vanes)
+    const ang = Math.atan2(tailY - tipY, tailX - tipX);
+    ctx.translate(tailX, tailY);
+    ctx.rotate(ang);
+    ctx.fillStyle = '#e8dfc8';
+    ctx.beginPath();
+    ctx.moveTo(-4, 0);
+    ctx.lineTo(-26, -13);
+    ctx.lineTo(-36, -10);
+    ctx.lineTo(-18, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#2e7d32';
+    ctx.beginPath();
+    ctx.moveTo(-4, 0);
+    ctx.lineTo(-26, 13);
+    ctx.lineTo(-36, 10);
+    ctx.lineTo(-18, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    // Bone nock tip
+    ctx.fillStyle = '#f5efe0';
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.2, 0, FULL_CIRCLE);
+    ctx.fill();
+    ctx.restore();
   }
 
-  // Luminous Emerald Piercing Arrow (vibrates wildly when deflected & embedded on stop tension!)
-  let arrowVib = 0;
-  let arrowZ = 0;
-  if (st.beatType === 'tension' && st.beatU >= 0.20) {
-    const vu = (st.beatU - 0.20) / 0.80;
-    arrowVib = Math.sin(vu * 85) * Math.exp(-vu * 4.5) * 0.24;
-    arrowZ = 1;
+  ctx.restore();
+
+  // Foreground Medieval Longbow Stave & Taut Bowstring framing the right edge (pulls tighter per click!)
+  if (arrowPhase === 'aiming') {
+    const bowX = x + w * (0.86 - drawPull * 0.05);
+    const bowTopY = y + h * 0.08;
+    const bowBotY = y + h * 0.92;
+    const bowMidY = y + h * 0.50;
+    const bend = 24 + drawPull * 46;
+    const strPullX = bowX + 26 + drawPull * 54 + bowTremorX * 0.5;
+
+    ctx.save();
+    // Taut hemp bowstring
+    ctx.strokeStyle = 'rgba(232, 218, 190, 0.78)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(bowX + bend * 0.35, bowTopY);
+    ctx.lineTo(strPullX, bowMidY + bowTremorY * 0.5);
+    ctx.lineTo(bowX + bend * 0.35, bowBotY);
+    ctx.stroke();
+
+    // Curved yew-wood longbow stave
+    ctx.strokeStyle = '#5d3a1e';
+    ctx.lineWidth = 14;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(bowX + bend * 0.35, bowTopY);
+    ctx.quadraticCurveTo(bowX - bend, bowMidY, bowX + bend * 0.35, bowBotY);
+    ctx.stroke();
+    ctx.strokeStyle = '#8b5a2b';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+
+    // Leather grip wrap
+    ctx.strokeStyle = '#2c190c';
+    ctx.lineWidth = 18;
+    ctx.beginPath();
+    ctx.moveTo(bowX - bend * 0.48, bowMidY - 26);
+    ctx.lineTo(bowX - bend * 0.48, bowMidY + 26);
+    ctx.stroke();
+    ctx.restore();
   }
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(arrowVib);
-  ctx.shadowColor = '#69F0AE';
-  ctx.shadowBlur = 18 + st.tierNorm * 16;
-
-  // Arrow shaft seen in dramatic near-frontal perspective plunging into center
-  const tailY = unit * (arrowZ ? 0.62 : 0.74);
-  const tailX = unit * (arrowZ ? 0.22 : 0.12);
-  ctx.strokeStyle = '#E8F5E9';
-  ctx.lineWidth = 5;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(tailX, tailY);
-  ctx.lineTo(0, 0);
-  ctx.stroke();
-
-  // Emerald glowing fletching feathers
-  ctx.fillStyle = '#00C853';
-  ctx.beginPath();
-  ctx.moveTo(tailX, tailY);
-  ctx.lineTo(tailX - 18, tailY + 14);
-  ctx.lineTo(tailX - 5, tailY - 12);
-  ctx.closePath();
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(tailX, tailY);
-  ctx.lineTo(tailX + 22, tailY + 4);
-  ctx.lineTo(tailX + 2, tailY - 16);
-  ctx.closePath();
-  ctx.fill();
-
-  // Razor emerald arrowhead tip gleam
-  ctx.fillStyle = '#FFFFFF';
-  ctx.beginPath();
-  ctx.arc(0, 0, 6 + st.tierNorm * 5, 0, FULL_CIRCLE);
-  ctx.fill();
-  ctx.restore();
-
-  // Big clean pierced counter readout
-  ctx.save();
-  ctx.font = `900 ${Math.round(unit * 0.62)}px Georgia, serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = st.isMaxFinale ? '#FFFFFF' : '#69F0AE';
-  ctx.shadowColor = '#00C853';
-  ctx.shadowBlur = 18;
-  ctx.fillText(String(st.displayVal), cx, y + h * 0.22);
-  ctx.restore();
 }
 
 // ============================================================================
-// 4. CON — 심장 박동 & 사슬 해제 (#FF8F00, #FFD54F / 방패, 심장, 사슬)
+// 4. CON — 중세 석조 제단 · 심장 박동 & 무쇠 사슬 (디지털 광원 제거, 묵직한 무쇠·석재 질감)
 // ============================================================================
 function drawIronChainSegment(ctx, x0, y0, x1, y1, strain = 0, brokenFrac = 0) {
   const dx = x1 - x0, dy = y1 - y0;
   const dist = Math.hypot(dx, dy);
   const ang = Math.atan2(dy, dx);
-  const links = Math.max(4, Math.floor(dist / 22));
+  const links = Math.max(5, Math.floor(dist / 26));
 
   const drawHalf = (fromF, toF, whipOffset) => {
     ctx.save();
@@ -1239,17 +1693,32 @@ function drawIronChainSegment(ctx, x0, y0, x1, y1, strain = 0, brokenFrac = 0) {
       if (f < fromF || f > toF) continue;
       const lx = lerp(x0, x1, f) + Math.cos(ang + Math.PI * 0.5) * whipOffset * (1 - Math.abs(f - 0.5) * 2);
       const ly = lerp(y0, y1, f) + Math.sin(ang + Math.PI * 0.5) * whipOffset * (1 - Math.abs(f - 0.5) * 2);
+      const isFlat = i % 2 === 0;
       ctx.save();
       ctx.translate(lx, ly);
       ctx.rotate(ang);
-      ctx.strokeStyle = strain > 0.2 ? `rgba(255, ${Math.round(213 - strain * 100)}, 79, 1)` : '#8d6e63';
-      ctx.lineWidth = i % 2 === 0 ? 4.5 : 3.2;
-      if (strain > 0.2) {
-        ctx.shadowColor = '#FF8F00';
-        ctx.shadowBlur = 14 * strain;
-      }
+
+      // Heavy cast-iron drop shadow
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
+      ctx.lineWidth = isFlat ? 7.5 : 5.5;
       ctx.beginPath();
-      ctx.ellipse(0, 0, 10, i % 2 === 0 ? 5.5 : 3.0, 0, 0, FULL_CIRCLE);
+      ctx.ellipse(2, 3, 13, isFlat ? 7.2 : 3.6, 0, 0, FULL_CIRCLE);
+      ctx.stroke();
+
+      // Wrought-iron link body (dark forged iron, warming subtly to dull ember steel under strain)
+      ctx.strokeStyle = strain > 0.25
+        ? `rgb(${112 + Math.round(strain * 110)}, ${86 + Math.round(strain * 54)}, ${68 - Math.round(strain * 22)})`
+        : (isFlat ? '#58524d' : '#3d3835');
+      ctx.lineWidth = isFlat ? 5.6 : 4.2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 13, isFlat ? 7.2 : 3.6, 0, 0, FULL_CIRCLE);
+      ctx.stroke();
+
+      // Metallic forged specular highlight ridge
+      ctx.strokeStyle = strain > 0.25 ? 'rgba(255, 198, 120, 0.65)' : 'rgba(182, 170, 156, 0.34)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(-1, -1.5, 9, isFlat ? 4.4 : 1.8, 0, Math.PI, FULL_CIRCLE);
       ctx.stroke();
       ctx.restore();
     }
@@ -1257,10 +1726,10 @@ function drawIronChainSegment(ctx, x0, y0, x1, y1, strain = 0, brokenFrac = 0) {
   };
 
   if (brokenFrac <= 0.001) {
-    drawHalf(0, 1, strain > 0 ? Math.sin(strain * 65) * 7 * strain : 0);
+    drawHalf(0, 1, strain > 0 ? Math.sin(strain * 65) * 6.5 * strain : 0);
   } else {
-    const gap = Math.min(0.48, brokenFrac * 0.55);
-    const whip = Math.sin(brokenFrac * Math.PI) * 34;
+    const gap = Math.min(0.48, brokenFrac * 0.56);
+    const whip = Math.sin(brokenFrac * Math.PI) * 38;
     drawHalf(0, 0.5 - gap, whip);
     drawHalf(0.5 + gap, 1, -whip);
   }
@@ -1269,37 +1738,76 @@ function drawIronChainSegment(ctx, x0, y0, x1, y1, strain = 0, brokenFrac = 0) {
 function renderConPane(ctx, pane, track, st, fx, sec) {
   const { x, y, w, h } = pane;
   const cx = x + w * 0.5;
-  const cy = y + h * 0.50;
-  const unit = Math.min(w, h) * 0.24;
+  const cy = y + h * 0.51;
+  const unit = Math.min(w, h) * 0.235;
 
-  // Deep molten iron backdrop
-  const bg = ctx.createRadialGradient(cx, cy, unit * 0.1, cx, cy, Math.max(w, h) * 0.72);
-  bg.addColorStop(0, st.isMaxFinale ? '#3d2204' : '#211105');
-  bg.addColorStop(0.55, '#0d0704');
-  bg.addColorStop(1, '#040202');
+  // Dark weathered stone altar / crypt floor backdrop
+  const bg = ctx.createRadialGradient(cx, cy, unit * 0.12, cx, cy, Math.max(w, h) * 0.74);
+  bg.addColorStop(0, st.isMaxFinale ? '#2b1c12' : '#1b1512');
+  bg.addColorStop(0.55, '#0f0c0b');
+  bg.addColorStop(1, '#050404');
   ctx.fillStyle = bg;
   ctx.fillRect(x, y, w, h);
 
-  // Rhythmic heartbeat swell
-  const beatPulse = (st.beatType === 'advance' || st.beatType === 'tension') && st.beatU < 0.35
-    ? Math.sin((st.beatU / 0.35) * Math.PI)
-    : Math.pow(Math.max(0, Math.sin(sec * 3.8 + track.idx)), 6) * 0.35;
+  // Subtle carved stone masonry blocks on the altar backdrop
+  const blockH = Math.max(44, Math.round(unit * 0.44));
+  const blockW = blockH * 2.2;
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.52)';
+  ctx.lineWidth = 2;
+  for (let row = 0; row * blockH < h + blockH; row += 1) {
+    const ry = y + row * blockH;
+    const off = (row % 2) * (blockW * 0.5);
+    for (let rx = x - blockW; rx < x + w + blockW; rx += blockW) {
+      ctx.strokeRect(rx + off, ry, blockW, blockH);
+    }
+  }
 
-  // Red-amber pulsing border vignette ("화면 테두리 붉은 펄스")
-  const borderAlpha = clamp(0.18 + st.tierNorm * 0.25 + beatPulse * 0.42, 0, 0.78);
-  const bVig = ctx.createRadialGradient(cx, cy, Math.min(w, h) * 0.26, cx, cy, Math.max(w, h) * 0.65);
+  // Carved circular stone altar plinth beneath the shield
+  ctx.save();
+  ctx.strokeStyle = 'rgba(120, 104, 88, 0.28)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx, cy, unit * 1.48, 0, FULL_CIRCLE);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(16, 13, 12, 0.72)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, unit * 1.32, 0, FULL_CIRCLE);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(92, 76, 62, 0.35)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+
+  // Rhythmic heavy heartbeat swell ("두근—")
+  const beatPulse = (st.beatType === 'advance' || st.beatType === 'tension') && st.beatU < 0.38
+    ? Math.sin((st.beatU / 0.38) * Math.PI)
+    : Math.pow(Math.max(0, Math.sin(sec * 3.4 + track.idx)), 6) * 0.28;
+
+  // Deep crimson heartbeat edge vignette (grounded, not neon)
+  const borderAlpha = clamp(0.14 + st.tierNorm * 0.20 + beatPulse * 0.34, 0, 0.64);
+  const bVig = ctx.createRadialGradient(cx, cy, Math.min(w, h) * 0.28, cx, cy, Math.max(w, h) * 0.68);
   bVig.addColorStop(0, 'rgba(0,0,0,0)');
-  bVig.addColorStop(0.7, `rgba(229, 57, 53, ${borderAlpha * 0.35})`);
-  bVig.addColorStop(1, `rgba(255, 87, 34, ${borderAlpha})`);
+  bVig.addColorStop(0.72, `rgba(138, 28, 22, ${borderAlpha * 0.42})`);
+  bVig.addColorStop(1, `rgba(165, 36, 24, ${borderAlpha})`);
   ctx.fillStyle = bVig;
   ctx.fillRect(x, y, w, h);
 
-  // Central Shield-Heart Molten Core
-  const coreR = unit * (0.72 + beatPulse * 0.18 + (st.isMaxFinale ? 0.14 : 0));
+  // Weathered Medieval Iron-Rimmed Heraldic Shield & Ember Heart Core
+  const coreR = unit * (0.80 + beatPulse * 0.14 + (st.isMaxFinale ? 0.10 : 0));
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.shadowColor = '#FF8F00';
-  ctx.shadowBlur = 24 + st.tierNorm * 34 + beatPulse * 28;
+
+  // Heavy shield drop shadow on stone altar
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.62)';
+  ctx.beginPath();
+  ctx.moveTo(6, -coreR * 1.12 + 8);
+  ctx.lineTo(coreR * 0.92 + 6, -coreR * 0.65 + 8);
+  ctx.lineTo(coreR * 0.78 + 6, coreR * 0.38 + 8);
+  ctx.quadraticCurveTo(6, coreR * 1.18 + 8, 6, coreR * 1.18 + 8);
+  ctx.quadraticCurveTo(6, coreR * 1.18 + 8, -coreR * 0.78 + 6, coreR * 0.38 + 8);
+  ctx.lineTo(-coreR * 0.92 + 6, -coreR * 0.65 + 8);
+  ctx.closePath();
+  ctx.fill();
 
   // Shield crest silhouette
   ctx.beginPath();
@@ -1311,76 +1819,71 @@ function renderConPane(ctx, pane, track, st, fx, sec) {
   ctx.lineTo(-coreR * 0.92, -coreR * 0.65);
   ctx.closePath();
 
-  const cg = ctx.createRadialGradient(0, -coreR * 0.15, coreR * 0.08, 0, 0, coreR * 1.15);
-  cg.addColorStop(0, st.isMaxFinale ? '#FFFFFF' : '#FFF8E1');
-  cg.addColorStop(0.35, '#FFD54F');
-  cg.addColorStop(0.72, '#FF8F00');
-  cg.addColorStop(1, '#4e1d04');
+  const cg = ctx.createRadialGradient(0, -coreR * 0.12, coreR * 0.08, 0, 0, coreR * 1.18);
+  cg.addColorStop(0, st.isMaxFinale ? '#f3d285' : '#9c5a24');
+  cg.addColorStop(0.40, '#593318');
+  cg.addColorStop(0.76, '#2b201b');
+  cg.addColorStop(1, '#141110');
   ctx.fillStyle = cg;
   ctx.fill();
-  ctx.strokeStyle = '#FFD54F';
-  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#7e6a54';
+  ctx.lineWidth = 4.5;
   ctx.stroke();
 
-  // Internal glowing molten heart-cracks multiplying with displayVal
-  ctx.strokeStyle = '#FFFDE7';
-  ctx.lineWidth = 2.2;
+  // Inner hammered iron trim & battle-scarred ember cracks
+  ctx.strokeStyle = `rgba(232, 148, 62, ${0.42 + st.tierNorm * 0.45 + beatPulse * 0.20})`;
+  ctx.lineWidth = 2.4;
   for (let c = 0; c < st.displayVal; c += 1) {
     const a = (c / 6) * FULL_CIRCLE - Math.PI * 0.5;
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.lineTo(Math.cos(a) * coreR * 0.45, Math.sin(a) * coreR * 0.45);
-    ctx.lineTo(Math.cos(a + 0.22) * coreR * 0.76, Math.sin(a + 0.22) * coreR * 0.76);
+    ctx.lineTo(Math.cos(a) * coreR * 0.44, Math.sin(a) * coreR * 0.44);
+    ctx.lineTo(Math.cos(a + 0.22) * coreR * 0.74, Math.sin(a + 0.22) * coreR * 0.74);
     ctx.stroke();
   }
-
   ctx.restore();
 
-  // 6 Heavy Iron Chains binding the core!
+  // 6 Heavy Medieval Wrought-Iron Chains anchored across the stone altar!
   const chainDefs = [
-    [x, y + h * 0.20, x + w, y + h * 0.80],
-    [x + w, y + h * 0.20, x, y + h * 0.80],
-    [x, y + h * 0.50, x + w, y + h * 0.50],
-    [x + w * 0.18, y, x + w * 0.82, y + h],
-    [x + w * 0.82, y, x + w * 0.18, y + h],
+    [x, y + h * 0.22, x + w, y + h * 0.78],
+    [x + w, y + h * 0.22, x, y + h * 0.78],
+    [x, y + h * 0.51, x + w, y + h * 0.51],
+    [x + w * 0.22, y, x + w * 0.78, y + h],
+    [x + w * 0.78, y, x + w * 0.22, y + h],
     [x + w * 0.50, y, x + w * 0.50, y + h],
   ];
 
   for (let i = 0; i < chainDefs.length; i += 1) {
     const chainNum = i + 1;
     const [x0, y0, x1, y1] = chainDefs[i];
-    if (chainNum < st.displayVal) continue; // Already snapped away!
+    if (chainNum < st.displayVal) continue;
     if (chainNum === st.displayVal) {
-      // Currently snapping chain!
       const snapU = st.beatType === 'advance' ? clamp(st.beatU / 0.55, 0, 1) : 1;
       if (snapU < 0.98) drawIronChainSegment(ctx, x0, y0, x1, y1, 1 - snapU, snapU);
       continue;
     }
-    // Straining chain during stop-tension (pulls razor-taut, sparks, holds without snapping!)
     const isStraining = st.beatType === 'tension' && chainNum === st.displayVal + 1;
     const strainAmt = isStraining ? Math.sin(clamp(st.beatU / 0.75, 0, 1) * Math.PI) : 0;
     drawIronChainSegment(ctx, x0, y0, x1, y1, strainAmt, 0);
   }
 
-  // Crisp foreground numeral seal over core center so chains never hide the digit
+  // Aged bronze-iron numeral boss seal on top of chains so current count is always crisp
   ctx.save();
   ctx.translate(cx, cy);
-  const sealR = coreR * 0.44;
-  ctx.fillStyle = 'rgba(28, 12, 3, 0.82)';
-  ctx.strokeStyle = '#FFD54F';
-  ctx.lineWidth = 2.6;
-  ctx.shadowColor = '#FF8F00';
-  ctx.shadowBlur = 16 + beatPulse * 14;
+  const sealR = coreR * 0.42;
+  ctx.fillStyle = '#1c1511';
+  ctx.strokeStyle = st.isMaxFinale ? '#e8c474' : '#a88450';
+  ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.arc(0, 0, sealR, 0, FULL_CIRCLE);
   ctx.fill();
   ctx.stroke();
 
-  ctx.font = `900 ${Math.round(coreR * 0.76)}px Georgia, "Times New Roman", serif`;
+  ctx.font = `900 ${Math.round(coreR * 0.72)}px Georgia, "Times New Roman", serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#FFFDE7';
-  ctx.strokeStyle = '#FF8F00';
+  ctx.fillStyle = '#f5e6cc';
+  ctx.strokeStyle = '#3b2412';
   ctx.lineWidth = 2.0;
   ctx.strokeText(String(st.displayVal), 0, 2);
   ctx.fillText(String(st.displayVal), 0, 2);
@@ -1688,7 +2191,7 @@ function renderChaPane(ctx, pane, track, st, fx, sec) {
 }
 
 // ============================================================================
-// MAIN UNIFIED 6-STAT SPLIT-SCREEN ORCHESTRATOR
+// MAIN SEQUENTIAL MANUAL-CLICK 6-STAT CUTSCENE ORCHESTRATOR
 // ============================================================================
 export function playStatCutscene2D(opts = {}) {
   const {
@@ -1718,9 +2221,8 @@ export function playStatCutscene2D(opts = {}) {
   const initials = String(actorName).trim().slice(0, 2).toUpperCase() || '?';
   const effSides = Math.max(2, Number(sides) || 6);
 
-  const timeline = buildStatSplitTimeline(statKey, diceList, effSides);
-  const { tracks, mergeStartMs, mergeDurMs, finaleStartMs } = timeline;
-  const N = tracks.length;
+  const session = createSequentialStatSession(statKey, diceList, effSides);
+  const N = session.dicePlans.length;
 
   const overlay = document.createElement('div');
   overlay.className = [
@@ -1742,12 +2244,15 @@ export function playStatCutscene2D(opts = {}) {
     <canvas class="cinema-clock-canvas" id="cinemaStatCanvas"></canvas>
     <div class="cinema-vignette"></div>
     <div class="cinema-stat-flash" id="cinemaStatFlash"></div>
-    <div class="cinema-letterbox top"></div>
+    <div class="cinema-letterbox top">
+      <div class="cinema-pinned-bar" id="cinemaPinnedBar" aria-live="polite"></div>
+      <button type="button" class="cinema-skip-btn" id="cinemaSkipBtn">건너뛰기 (ESC)</button>
+    </div>
     <div class="cinema-hud-top">
       <span class="impact-actor-badge">${esc(badgeText || theme?.badge || statKey)}</span>
       <span class="impact-actor-name">${esc(actorName)}</span>
       <span class="impact-move-title">${esc(title)}</span>
-      <span class="cinema-die-counter" id="cinemaDieCounter">${esc(meta.symbol)} ${esc(meta.title)}</span>
+      <span class="cinema-die-counter" id="cinemaDieCounter">${N > 1 ? `DIE 1 / ${N} · ` : ''}${esc(meta.symbol)} ${esc(meta.title)}</span>
     </div>
     <div class="cinema-hud-bottom">
       <div class="cinema-tally-bar" id="cinemaTallyBar"></div>
@@ -1757,7 +2262,8 @@ export function playStatCutscene2D(opts = {}) {
       </div>
     </div>
     <div class="cinema-letterbox bottom">
-      <span class="cinema-skip-hint">클릭 · Space · ESC 건너뛰기</span>
+      <span class="cinema-wait-prompt" id="cinemaWaitPrompt">클릭하여 계속 · Space / Enter</span>
+      <span class="cinema-skip-hint" id="cinemaSkipHint">ESC 건너뛰기</span>
     </div>
     ${isCrit ? `
       <div class="crit-cutin" id="critCutinLayer">
@@ -1785,9 +2291,12 @@ export function playStatCutscene2D(opts = {}) {
   document.body.appendChild(overlay);
   const canvas = overlay.querySelector('#cinemaStatCanvas');
   const ctx2d = canvas.getContext('2d');
+  const pinnedBar = overlay.querySelector('#cinemaPinnedBar');
+  const skipBtn = overlay.querySelector('#cinemaSkipBtn');
   const tallyBar = overlay.querySelector('#cinemaTallyBar');
   const flashEl = overlay.querySelector('#cinemaStatFlash');
   const counterEl = overlay.querySelector('#cinemaDieCounter');
+  const waitPromptEl = overlay.querySelector('#cinemaWaitPrompt');
 
   let viewW = 1, viewH = 1, dpr = 1;
   const resizeCanvas = () => {
@@ -1800,54 +2309,72 @@ export function playStatCutscene2D(opts = {}) {
   resizeCanvas();
   window.addEventListener('resize', resizeCanvas);
 
-  // Per-track FX state (particles, shock rings, beat trigger flags, floating step toast)
-  const trackFx = tracks.map((tr) => ({
+  // Active stage FX state (reset cleanly when switching from Die 1 -> Die 2)
+  const fx = {
     heat: 0,
     ringProg: -1,
     ringStartMs: -9999,
     particles: [],
     rings: [],
-    beatFlags: tr.beats.map(() => ({ windup: false, hit: false })),
-    chipAdded: false,
     badgeText: '',
     badgeAlpha: 0,
     badgeIsLock: false,
     badgeIsMax: false,
-  }));
+  };
 
-  const spawnPaneBurst = (fx, cx, cy, count, colors, speedScale = 1.0, isShard = false) => {
+  const resetFxForNextDie = () => {
+    fx.heat = 0;
+    fx.ringProg = -1;
+    fx.ringStartMs = -9999;
+    fx.particles.length = 0;
+    fx.rings.length = 0;
+    fx.badgeText = '';
+    fx.badgeAlpha = 0;
+    fx.badgeIsLock = false;
+    fx.badgeIsMax = false;
+  };
+
+  const spawnBurst = (cx, cy, count, colors, speedScale = 1.0, kind = 'spark') => {
     for (let i = 0; i < count; i += 1) {
-      if (fx.particles.length >= 130) fx.particles.shift();
+      if (fx.particles.length >= 160) fx.particles.shift();
       const ang = Math.random() * FULL_CIRCLE;
-      const spd = (120 + Math.random() * 340) * speedScale;
+      const spd = (110 + Math.random() * 340) * speedScale;
       fx.particles.push({
         x: cx + (Math.random() - 0.5) * 20,
         y: cy + (Math.random() - 0.5) * 20,
         vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - (statKey === 'STR' ? 140 : 0),
+        vy: Math.sin(ang) * spd - (statKey === 'STR' ? 160 : (kind === 'straw' ? 60 : 0)),
         rot: Math.random() * FULL_CIRCLE,
         vrot: (Math.random() - 0.5) * 14,
         age: 0,
         life: 0.45 + Math.random() * 0.55,
-        r: isShard ? (5 + Math.random() * 8) : (2.2 + Math.random() * 3.8),
+        r: kind === 'straw' ? (4 + Math.random() * 7) : (2.0 + Math.random() * 3.4),
         col: colors[i % colors.length],
-        isShard,
+        kind,
       });
     }
   };
 
-  const triggerGlobalFlash = (alpha = 0.42) => {
+  const triggerGlobalFlash = (alpha = 0.34) => {
     if (!flashEl) return;
-    flashEl.style.setProperty('--stat-flash-alpha', String(clamp(alpha, 0.22, 0.72)));
+    flashEl.style.setProperty('--stat-flash-alpha', String(clamp(alpha, 0.16, 0.62)));
     flashEl.classList.remove('active');
     void flashEl.offsetWidth;
     flashEl.classList.add('active');
   };
 
+  const pinConfirmedDieBadge = (die) => {
+    if (!pinnedBar || !die) return;
+    const chip = document.createElement('span');
+    chip.className = `cinema-pinned-chip${die.isMaxRoll ? ' is-max' : ''}${die.kept ? '' : ' dropped'}`;
+    chip.innerHTML = `<span class="cp-idx">DIE ${die.idx + 1}</span><strong class="cp-val">${die.isMaxRoll ? `★ ${die.targetVal}` : esc(die.targetVal)}</strong>`;
+    pinnedBar.appendChild(chip);
+  };
+
   const rebuildAllTallyChips = () => {
     if (!tallyBar) return;
     tallyBar.innerHTML = '';
-    tracks.forEach((tr, i) => {
+    session.dicePlans.forEach((tr, i) => {
       if (i > 0) {
         const op = document.createElement('span');
         op.className = 'cinema-tally-op';
@@ -1858,7 +2385,6 @@ export function playStatCutscene2D(opts = {}) {
       chip.className = `cinema-tally-chip${tr.kept ? '' : ' dropped'}`;
       chip.textContent = String(tr.targetVal);
       tallyBar.appendChild(chip);
-      trackFx[i].chipAdded = true;
     });
     if (parsed.modText) {
       const modEl = document.createElement('span');
@@ -1870,12 +2396,10 @@ export function playStatCutscene2D(opts = {}) {
 
   let mergeSoundFired = false;
   let finaleFired = false;
-  let skippedToResult = false;
   let finished = false;
   let rafId = null;
   let lastNow = performance.now();
   const startMs = lastNow;
-  let virtualElapsedOffset = 0;
   const timers = [];
 
   if (statKey === 'STR') playForgeIntroAmbience();
@@ -1903,6 +2427,10 @@ export function playStatCutscene2D(opts = {}) {
     finaleFired = true;
     rebuildAllTallyChips();
     overlay.classList.add('revealed');
+    if (waitPromptEl) {
+      waitPromptEl.textContent = '클릭 또는 ESC로 닫기';
+      waitPromptEl.classList.add('visible');
+    }
     playOutcomeSound(outcomeTier, isCombat, isMonster, statKey);
 
     if (isManualSkip) {
@@ -1910,7 +2438,7 @@ export function playStatCutscene2D(opts = {}) {
         overlay.classList.add('leaving');
         onFireToken?.();
         timers.push(setTimeout(cleanup, 220));
-      }, 1250));
+      }, 1350));
     } else if (isCrit) {
       timers.push(setTimeout(() => overlay.classList.add('crit-in'), 360));
       timers.push(setTimeout(() => {
@@ -1926,96 +2454,164 @@ export function playStatCutscene2D(opts = {}) {
         overlay.classList.add('leaving');
         onFireToken?.();
         timers.push(setTimeout(cleanup, 260));
-      }, 1950));
+      }, 2100));
     }
   };
 
+  // Dedicated Skip action (top-right button or ESC ONLY):
+  // 1st press -> jump straight to final result; 2nd press -> close cleanly
   const handleSkipAction = () => {
     if (finished) return;
     if (!finaleFired) {
-      skippedToResult = true;
-      virtualElapsedOffset = finaleStartMs - (performance.now() - startMs) + 120;
-      for (const fx of trackFx) {
-        for (const f of fx.beatFlags) { f.windup = true; f.hit = true; }
+      const elapsed = performance.now() - startMs;
+      if (pinnedBar) pinnedBar.innerHTML = '';
+      for (const d of session.dicePlans) {
+        d.currentVal = d.targetVal;
+        d.confirmed = true;
+        if (d.isMaxRoll && d.maxStartMs === null) d.maxStartMs = elapsed;
+        pinConfirmedDieBadge(d);
       }
+      session.activeDieIdx = session.dicePlans.length - 1;
+      session.activeStep = null;
+      session.phase = 'finale';
+      session.phaseStartMs = elapsed;
       mergeSoundFired = true;
       revealFinale(true);
       return;
     }
-    // Second click / Space / ESC after result is already visible closes immediately
     cleanup();
   };
 
+  // Interactive manual advance (click screen / Space / Enter):
+  // Strictly locked during animations; closes cleanly once finale is already revealed
+  const handleAdvanceInput = () => {
+    if (finished) return;
+    if (finaleFired || session.phase === 'finale') {
+      cleanup();
+      return;
+    }
+    const elapsed = performance.now() - startMs;
+    const res = triggerNextStep(session, elapsed);
+    if (!res.accepted) return; // Input Lock active!
+
+    // Immediate audio/visual windup on click
+    const { step, die } = res;
+    if (statKey === 'STR') {
+      session.stepFlags.windup = true;
+      playForgeHammerWindup(step.fromVal, die.maxFace);
+    }
+  };
+
   const onKeyDown = (e) => {
-    if (e.code === 'Space' || e.key === ' ' || e.key === 'Escape') {
+    if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       handleSkipAction();
+      return;
+    }
+    if (e.code === 'Space' || e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      handleAdvanceInput();
     }
   };
-  overlay.addEventListener('click', handleSkipAction);
+
+  skipBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    handleSkipAction();
+  });
+  overlay.addEventListener('click', (e) => {
+    if (e.target && e.target.closest && e.target.closest('#cinemaSkipBtn')) return;
+    handleAdvanceInput();
+  });
   window.addEventListener('keydown', onKeyDown, true);
 
-  const fireStepEffects = (tr, fx, pane, beat) => {
-    const tier = clamp((beat.toVal - 1) / Math.max(1, tr.maxFace - 1), 0, 1);
-    const isMax = beat.isMaxStep;
-    const isTension = beat.type === 'tension';
-    const colors = [meta.primary, meta.accent, meta.light, '#FFFFFF'];
+  const fireStepImpact = (die, step, pane, elapsed) => {
+    const tier = clamp((step.toVal - 1) / Math.max(1, die.maxFace - 1), 0, 1);
+    const isMax = step.isMaxStep;
+    const isTension = step.type === 'tension';
+
+    if (statKey === 'DEX') {
+      // DEX handles bow draw on advance, and release + arrow thud at exact sub-phases
+      if (!isTension) {
+        fx.badgeText = isMax ? `★ ${step.toVal} BULLSEYE!` : `◎ 조준 ${step.toVal}`;
+        fx.badgeAlpha = 1.0;
+        fx.badgeIsLock = false;
+        fx.badgeIsMax = isMax;
+        playDexBowDraw(step.toVal, die.maxFace);
+      } else {
+        fx.badgeText = `적중 · ${step.toVal}`;
+        fx.badgeAlpha = 1.0;
+        fx.badgeIsLock = true;
+        fx.badgeIsMax = false;
+      }
+      return;
+    }
+
+    const isMedievalGrounded = statKey === 'STR' || statKey === 'CON';
+    const colors = statKey === 'STR'
+      ? ['#FFB74D', '#FF8F00', '#E65100', '#FFF3D1']
+      : (statKey === 'CON'
+        ? ['#D8A352', '#B4691E', '#E88A38', '#C8BEB2']
+        : [meta.primary, meta.accent, meta.light, '#FFFFFF']);
 
     if (!isTension) {
-      fx.badgeText = isMax ? `★ ${beat.toVal} MAX!` : `${meta.symbol} ${beat.toVal}`;
+      fx.badgeText = isMax ? `★ ${step.toVal} MAX!` : `${meta.symbol} ${step.toVal}`;
       fx.badgeAlpha = 1.0;
       fx.badgeIsLock = false;
       fx.badgeIsMax = isMax;
-      fx.heat = isMax ? 1.5 : 0.7 + tier * 0.55;
-      fx.ringStartMs = performance.now() - startMs + virtualElapsedOffset;
+      fx.heat = isMax ? 1.35 : 0.65 + tier * 0.50;
+      fx.ringStartMs = elapsed;
 
-      // Escalating concentric rings (1 -> 5!)
-      const ringCount = 1 + Math.round(tier * 3.2) + (isMax ? 2 : 0);
-      const baseR = Math.min(pane.w, pane.h) * 0.34;
-      for (let r = 0; r < ringCount; r += 1) {
-        fx.rings.push({
-          x: pane.cx, y: pane.cy,
-          r0: baseR * (0.16 + r * 0.06),
-          r1: baseR * (1.15 + tier * 0.55 + r * 0.16),
-          age: -r * 0.045,
-          life: 0.52 + tier * 0.25,
-          col: r % 2 === 0 ? meta.accent : (isMax ? '#FFFFFF' : meta.primary),
-          lw: 2.2 + tier * 3.0,
-        });
+      if (!isMedievalGrounded) {
+        const ringCount = 1 + Math.round(tier * 2.8) + (isMax ? 2 : 0);
+        const baseR = Math.min(pane.w, pane.h) * 0.34;
+        for (let r = 0; r < ringCount; r += 1) {
+          fx.rings.push({
+            x: pane.cx, y: pane.cy,
+            r0: baseR * (0.16 + r * 0.06),
+            r1: baseR * (1.12 + tier * 0.48 + r * 0.14),
+            age: -r * 0.045,
+            life: 0.50 + tier * 0.22,
+            col: r % 2 === 0 ? meta.accent : (isMax ? '#FFFFFF' : meta.primary),
+            lw: 2.0 + tier * 2.6,
+          });
+        }
       }
-      const ptCount = Math.round(16 + tier * 64 + (isMax ? 32 : 0));
-      spawnPaneBurst(fx, pane.cx, pane.cy, ptCount, colors, 0.75 + tier * 0.65, statKey === 'DEX');
-      triggerGlobalFlash(0.22 + tier * 0.32 + (isMax ? 0.22 : 0));
 
-      if (statKey === 'STR') playForgeHammerStrike(beat.toVal, tr.maxFace, true);
-      else if (statKey === 'WIS') playWisClockTick(beat.toVal, tr.maxFace);
-      else if (statKey === 'DEX') playDexPierceStep(beat.toVal, tr.maxFace);
-      else if (statKey === 'CON') playConChainBreak(beat.toVal, tr.maxFace);
-      else if (statKey === 'INT') playIntRingLock(beat.toVal, tr.maxFace);
-      else if (statKey === 'CHA') playChaSpotlightOn(beat.toVal, tr.maxFace);
+      const ptCount = Math.round(18 + tier * 52 + (isMax ? 28 : 0));
+      const spawnY = statKey === 'STR' ? (pane.y + pane.h * 0.64) : pane.cy;
+      spawnBurst(pane.cx, spawnY, ptCount, colors, 0.78 + tier * 0.60, 'spark');
+      triggerGlobalFlash(isMedievalGrounded ? (0.18 + tier * 0.18 + (isMax ? 0.14 : 0)) : (0.22 + tier * 0.28 + (isMax ? 0.18 : 0)));
+
+      if (statKey === 'STR') playForgeHammerStrike(step.toVal, die.maxFace, true);
+      else if (statKey === 'WIS') playWisClockTick(step.toVal, die.maxFace);
+      else if (statKey === 'CON') playConChainBreak(step.toVal, die.maxFace);
+      else if (statKey === 'INT') playIntRingLock(step.toVal, die.maxFace);
+      else if (statKey === 'CHA') playChaSpotlightOn(step.toVal, die.maxFace);
     } else {
-      // Stop fake-tension ("n < 6")
-      fx.badgeText = `확정 · ${beat.toVal}`;
+      fx.badgeText = `확정 · ${step.toVal}`;
       fx.badgeAlpha = 1.0;
       fx.badgeIsLock = true;
       fx.badgeIsMax = false;
-      fx.heat = 0.75;
-      fx.ringStartMs = performance.now() - startMs + virtualElapsedOffset;
+      fx.heat = 0.45;
+      fx.ringStartMs = elapsed;
 
-      spawnPaneBurst(fx, pane.cx, pane.cy, 24, ['#CBD5E1', meta.accent, '#FFFFFF'], 0.8, false);
-      fx.rings.push({
-        x: pane.cx, y: pane.cy,
-        r0: 14, r1: Math.min(pane.w, pane.h) * 0.36,
-        age: 0, life: 0.42, col: '#E2E8F0', lw: 3.0,
-      });
+      const spawnY = statKey === 'STR' ? (pane.y + pane.h * 0.64) : pane.cy;
+      spawnBurst(pane.cx, spawnY, 22, ['#CBD5E1', meta.accent, '#E8A860'], 0.75, 'spark');
+      if (!isMedievalGrounded) {
+        fx.rings.push({
+          x: pane.cx, y: pane.cy,
+          r0: 14, r1: Math.min(pane.w, pane.h) * 0.34,
+          age: 0, life: 0.40, col: '#E2E8F0', lw: 2.6,
+        });
+      }
 
-      if (statKey === 'STR') playForgeHammerStrike(beat.toVal, tr.maxFace, false);
-      else if (statKey === 'WIS') playWisClockLockStall(beat.toVal, tr.maxFace);
-      else if (statKey === 'DEX') playDexArrowDeflect(beat.toVal);
-      else if (statKey === 'CON') playConChainStrain(beat.toVal);
-      else if (statKey === 'INT') playIntRingJam(beat.toVal);
-      else if (statKey === 'CHA') playChaSpotlightFizzle(beat.toVal);
+      if (statKey === 'STR') playForgeHammerStrike(step.toVal, die.maxFace, false);
+      else if (statKey === 'WIS') playWisClockLockStall(step.toVal, die.maxFace);
+      else if (statKey === 'CON') playConChainStrain(step.toVal);
+      else if (statKey === 'INT') playIntRingJam(step.toVal);
+      else if (statKey === 'CHA') playChaSpotlightFizzle(step.toVal);
     }
   };
 
@@ -2023,200 +2619,174 @@ export function playStatCutscene2D(opts = {}) {
     if (finished) return;
     const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - lastNow) / 1000));
     lastNow = nowMs;
-    const elapsed = (nowMs - startMs) + virtualElapsedOffset;
+    const elapsed = nowMs - startMs;
     const sec = elapsed / 1000;
 
-    const layout = computeSplitLayout(viewW, viewH, N);
-    const inMerge = elapsed >= mergeStartMs && elapsed < finaleStartMs;
-    const inFinale = elapsed >= finaleStartMs;
+    // Advance pure sequential state machine
+    const events = advanceSessionState(session, elapsed);
+    for (const ev of events) {
+      if (ev.type === 'die_confirmed') {
+        pinConfirmedDieBadge(ev.die);
+      } else if (ev.type === 'next_die') {
+        resetFxForNextDie();
+      } else if (ev.type === 'merge' && !mergeSoundFired) {
+        mergeSoundFired = true;
+        playCutsceneMergeBurst(outcomeTier, statKey);
+      } else if (ev.type === 'finale' && !finaleFired) {
+        triggerGlobalFlash(0.42);
+        revealFinale(false);
+      }
+    }
+
+    const activeDie = session.dicePlans[session.activeDieIdx] || session.dicePlans[N - 1];
+    const pane = { x: 0, y: 0, w: viewW, h: viewH, cx: viewW * 0.5, cy: viewH * 0.5 };
+    const st = sampleSequentialTrackState(session, elapsed);
+    const inMerge = session.phase === 'merge';
+    const inFinale = session.phase === 'finale';
+    const inTransition = session.phase === 'transition';
 
     if (counterEl) {
-      counterEl.textContent = inFinale ? `${meta.symbol} RESULT` : (inMerge ? `${meta.symbol} CONVERGE` : `${meta.symbol} ${meta.title}`);
+      if (inFinale) counterEl.textContent = `${meta.symbol} RESULT`;
+      else if (inMerge) counterEl.textContent = `${meta.symbol} CONVERGE`;
+      else counterEl.textContent = `${N > 1 ? `DIE ${session.activeDieIdx + 1} / ${N} · ` : ''}${meta.symbol} ${meta.title}`;
     }
+    if (waitPromptEl && !inFinale) {
+      waitPromptEl.classList.toggle('visible', session.phase === 'waiting');
+    }
+
+    // Fire step-synchronized sound & particle beats during 'animating'
+    if (session.phase === 'animating' && session.activeStep && activeDie) {
+      const b = session.activeStep;
+      const bElapsed = elapsed - session.stepStartMs;
+      const u = clamp(bElapsed / Math.max(1, b.durMs), 0, 1);
+
+      const hitU = statKey === 'STR'
+        ? 0.52
+        : (b.type === 'tension' ? (statKey === 'WIS' ? 0.08 : (statKey === 'CON' ? 0.16 : 0.02)) : 0.0);
+      if (u >= hitU && !session.stepFlags.hit) {
+        session.stepFlags.hit = true;
+        fireStepImpact(activeDie, b, pane, elapsed);
+      }
+
+      // DEX archery sub-beats: release ("핑—!") + straw impact ("퍽!")
+      if (statKey === 'DEX' && (b.type === 'tension' || b.isMaxStep)) {
+        const relU = b.type === 'tension' ? 0.16 : 0.28;
+        const thudU = b.type === 'tension' ? 0.52 : 0.46;
+        if (u >= relU && !session.stepFlags.release) {
+          session.stepFlags.release = true;
+          playDexArrowRelease(b.type === 'tension');
+        }
+        if (u >= thudU && !session.stepFlags.thud) {
+          session.stepFlags.thud = true;
+          playDexArrowThud(b.toVal, b.isMaxStep);
+          const strawCols = b.isMaxStep
+            ? ['#e8d49c', '#c9a66b', '#8c5e34', '#f5e6ba']
+            : ['#d6c39c', '#b39968', '#8c7248', '#e8dfc8'];
+          spawnBurst(pane.cx, pane.cy, b.isMaxStep ? 54 : 26, strawCols, b.isMaxStep ? 1.15 : 0.72, 'straw');
+          if (b.isMaxStep) triggerGlobalFlash(0.32);
+        }
+      }
+    }
+
+    fx.heat = Math.max(0, fx.heat - dtSec * 1.45);
+    fx.badgeAlpha = Math.max(0, fx.badgeAlpha - dtSec * 1.10);
+    fx.ringProg = fx.ringStartMs > -5000 ? clamp((elapsed - fx.ringStartMs) / 680, 0, 1) : -1;
 
     // Clear full viewport
     ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx2d.fillStyle = meta.bg1;
     ctx2d.fillRect(0, 0, viewW, viewH);
 
-    const trackStates = tracks.map((tr) => sampleStatTrackState(tr, elapsed));
+    // Render active single die centered full-screen
+    const shX = st.shakeAmp > 0.1 ? Math.sin(sec * 82) * st.shakeAmp : 0;
+    const shY = st.shakeAmp > 0.1 ? Math.cos(sec * 71) * st.shakeAmp * 0.85 : 0;
 
-    // Process beat audio/particle triggers per track
-    for (let i = 0; i < N; i += 1) {
-      const tr = tracks[i];
-      const fx = trackFx[i];
-      const pane = layout.panes[i];
-      fx.heat = Math.max(0, fx.heat - dtSec * 1.45);
-      fx.badgeAlpha = Math.max(0, fx.badgeAlpha - dtSec * 1.15);
-      fx.ringProg = fx.ringStartMs > -5000 ? clamp((elapsed - fx.ringStartMs) / 680, 0, 1) : -1;
+    ctx2d.save();
+    ctx2d.translate(shX, shY);
+    if (statKey === 'STR') renderStrPane(ctx2d, pane, activeDie, st, fx, sec);
+    else if (statKey === 'WIS') renderWisPane(ctx2d, pane, activeDie, st, fx, sec);
+    else if (statKey === 'DEX') renderDexPane(ctx2d, pane, activeDie, st, fx, sec);
+    else if (statKey === 'CON') renderConPane(ctx2d, pane, activeDie, st, fx, sec);
+    else if (statKey === 'INT') renderIntPane(ctx2d, pane, activeDie, st, fx, sec);
+    else if (statKey === 'CHA') renderChaPane(ctx2d, pane, activeDie, st, fx, sec);
 
-      if (!skippedToResult) {
-        for (let bi = 0; bi < tr.beats.length; bi += 1) {
-          const b = tr.beats[bi];
-          const bf = fx.beatFlags[bi];
-          if (statKey === 'STR' && elapsed >= b.startMs && !bf.windup) {
-            bf.windup = true;
-            playForgeHammerWindup(b.fromVal, tr.maxFace);
-          }
-          const hitDelay = statKey === 'STR'
-            ? b.durMs * 0.52
-            : (b.type === 'tension' ? (statKey === 'WIS' ? 80 : b.durMs * 0.22) : 0);
-          if (elapsed >= b.startMs + hitDelay && !bf.hit) {
-            bf.hit = true;
-            fireStepEffects(tr, fx, pane, b);
-          }
-        }
-      }
-
-      // Render each split pane clipped cleanly to its own viewport slice
-      const st = trackStates[i];
-      const shX = st.shakeAmp > 0.1 ? Math.sin(sec * 82 + i * 2.1) * st.shakeAmp : 0;
-      const shY = st.shakeAmp > 0.1 ? Math.cos(sec * 71 + i * 1.7) * st.shakeAmp * 0.85 : 0;
-
+    // Update & draw shock rings (used by WIS / INT / CHA)
+    for (let ri = fx.rings.length - 1; ri >= 0; ri -= 1) {
+      const sr = fx.rings[ri];
+      sr.age += dtSec;
+      if (sr.age >= sr.life) { fx.rings.splice(ri, 1); continue; }
+      if (sr.age < 0) continue;
+      const u = sr.age / sr.life;
       ctx2d.save();
+      ctx2d.globalAlpha = (1 - u) * 0.82;
+      ctx2d.strokeStyle = sr.col;
+      ctx2d.lineWidth = sr.lw * (1 - u * 0.5);
       ctx2d.beginPath();
-      ctx2d.rect(pane.x, pane.y, pane.w, pane.h);
-      ctx2d.clip();
-      ctx2d.translate(shX, shY);
-
-      if (statKey === 'STR') renderStrPane(ctx2d, pane, tr, st, fx, sec);
-      else if (statKey === 'WIS') renderWisPane(ctx2d, pane, tr, st, fx, sec);
-      else if (statKey === 'DEX') renderDexPane(ctx2d, pane, tr, st, fx, sec);
-      else if (statKey === 'CON') renderConPane(ctx2d, pane, tr, st, fx, sec);
-      else if (statKey === 'INT') renderIntPane(ctx2d, pane, tr, st, fx, sec);
-      else if (statKey === 'CHA') renderChaPane(ctx2d, pane, tr, st, fx, sec);
-
-      // Update & draw pane-local shock rings
-      for (let ri = fx.rings.length - 1; ri >= 0; ri -= 1) {
-        const sr = fx.rings[ri];
-        sr.age += dtSec;
-        if (sr.age >= sr.life) { fx.rings.splice(ri, 1); continue; }
-        if (sr.age < 0) continue;
-        const u = sr.age / sr.life;
-        ctx2d.save();
-        ctx2d.globalAlpha = (1 - u) * 0.85;
-        ctx2d.strokeStyle = sr.col;
-        ctx2d.lineWidth = sr.lw * (1 - u * 0.5);
-        ctx2d.beginPath();
-        ctx2d.arc(sr.x, sr.y, lerp(sr.r0, sr.r1, easeOutCubic(u)), 0, FULL_CIRCLE);
-        ctx2d.stroke();
-        ctx2d.restore();
-      }
-
-      // Update & draw pane-local particles / glass shards
-      for (let pi = fx.particles.length - 1; pi >= 0; pi -= 1) {
-        const pt = fx.particles[pi];
-        pt.age += dtSec;
-        if (pt.age >= pt.life) { fx.particles.splice(pi, 1); continue; }
-        if (statKey === 'STR') pt.vy += 680 * dtSec;
-        else { pt.vx *= 0.96; pt.vy *= 0.96; }
-        pt.x += pt.vx * dtSec;
-        pt.y += pt.vy * dtSec;
-        pt.rot += pt.vrot * dtSec;
-        const a = 1 - pt.age / pt.life;
-        ctx2d.save();
-        ctx2d.globalAlpha = a;
-        ctx2d.fillStyle = pt.col;
-        if (pt.isShard) {
-          ctx2d.translate(pt.x, pt.y);
-          ctx2d.rotate(pt.rot);
-          ctx2d.beginPath();
-          ctx2d.moveTo(0, -pt.r);
-          ctx2d.lineTo(pt.r * 0.7, pt.r * 0.6);
-          ctx2d.lineTo(-pt.r * 0.8, pt.r * 0.35);
-          ctx2d.closePath();
-          ctx2d.fill();
-        } else {
-          ctx2d.beginPath();
-          ctx2d.arc(pt.x, pt.y, pt.r * (0.4 + 0.6 * a), 0, FULL_CIRCLE);
-          ctx2d.fill();
-        }
-        ctx2d.restore();
-      }
-
-      // Dim finished non-MAX pane slightly while the other track is still climbing asymmetrically!
-      const otherStillActive = trackStates.some((os, oi) => oi !== i && !os.isLocked);
-      if (st.isLocked && otherStillActive && !st.isMaxFinale) {
-        ctx2d.fillStyle = 'rgba(0, 0, 0, 0.24)';
-        ctx2d.fillRect(pane.x, pane.y, pane.w, pane.h);
-      }
-
-      // Floating pane step / lock badge (lower-center of pane, hidden once merged into finale)
-      if (!inFinale && (fx.badgeAlpha > 0.04 || st.isLocked)) {
-        const label = st.isLocked ? (st.isMaxFinale ? `★ ${tr.targetVal} MAX` : `확정 · ${tr.targetVal}`) : fx.badgeText;
-        const alpha = st.isLocked ? 0.94 : Math.min(1, fx.badgeAlpha * 1.4);
-        const by = pane.y + Math.min(pane.h - 104, pane.h * 0.875);
-        ctx2d.save();
-        ctx2d.globalAlpha = alpha;
-        ctx2d.font = '800 15px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
-        const tw = ctx2d.measureText(label).width + 26;
-        drawRoundedRect(ctx2d, pane.cx - tw * 0.5, by - 16, tw, 32, 16);
-        ctx2d.fillStyle = st.isMaxFinale ? 'rgba(20, 24, 38, 0.90)' : 'rgba(10, 12, 20, 0.86)';
-        ctx2d.fill();
-        ctx2d.strokeStyle = st.isMaxFinale ? '#FFF59D' : (fx.badgeIsLock ? '#CBD5E1' : meta.accent);
-        ctx2d.lineWidth = 1.8;
-        ctx2d.stroke();
-        ctx2d.fillStyle = '#FFFFFF';
-        ctx2d.textAlign = 'center';
-        ctx2d.textBaseline = 'middle';
-        ctx2d.fillText(label, pane.cx, by);
-        ctx2d.restore();
-      }
-
-      // Corner track label (`DIE 1` top-left, `DIE 2` top-right in horizontal split so top HUD stays completely clear!)
-      if (N > 1 && !inFinale) {
-        const isRightPane = layout.orientation === 'horizontal' && i === 1;
-        ctx2d.save();
-        ctx2d.font = '800 12px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
-        ctx2d.fillStyle = 'rgba(255, 255, 255, 0.56)';
-        ctx2d.textAlign = isRightPane ? 'right' : 'left';
-        ctx2d.textBaseline = 'middle';
-        const lx = isRightPane ? (pane.x + pane.w - 20) : (pane.x + 20);
-        const ly = pane.y + (layout.orientation === 'vertical' && i === 1 ? 22 : 94);
-        ctx2d.fillText(`DIE ${i + 1}`, lx, ly);
-        ctx2d.restore();
-      }
-
+      ctx2d.arc(sr.x, sr.y, lerp(sr.r0, sr.r1, easeOutCubic(u)), 0, FULL_CIRCLE);
+      ctx2d.stroke();
       ctx2d.restore();
     }
 
-    // Glowing split-screen divider seam (dissolves during convergence merge!)
-    if (N > 1 && !inFinale) {
-      const divAlpha = inMerge ? (1 - easeOutCubic((elapsed - mergeStartMs) / mergeDurMs)) : 0.92;
+    // Update & draw sparks / straw fibers / wood splinters
+    for (let pi = fx.particles.length - 1; pi >= 0; pi -= 1) {
+      const pt = fx.particles[pi];
+      pt.age += dtSec;
+      if (pt.age >= pt.life) { fx.particles.splice(pi, 1); continue; }
+      if (statKey === 'STR' || pt.kind === 'straw') pt.vy += 640 * dtSec;
+      else { pt.vx *= 0.96; pt.vy *= 0.96; }
+      pt.x += pt.vx * dtSec;
+      pt.y += pt.vy * dtSec;
+      pt.rot += pt.vrot * dtSec;
+      const a = 1 - pt.age / pt.life;
       ctx2d.save();
-      ctx2d.globalAlpha = divAlpha;
-      ctx2d.strokeStyle = meta.accent;
-      ctx2d.shadowColor = meta.primary;
-      ctx2d.shadowBlur = 16;
-      ctx2d.lineWidth = 3;
-      if (layout.orientation === 'horizontal') {
-        ctx2d.beginPath();
-        ctx2d.moveTo(viewW * 0.5, 0);
-        ctx2d.lineTo(viewW * 0.5, viewH);
-        ctx2d.stroke();
-      } else if (layout.orientation === 'vertical') {
-        ctx2d.beginPath();
-        ctx2d.moveTo(0, viewH * 0.5);
-        ctx2d.lineTo(viewW, viewH * 0.5);
-        ctx2d.stroke();
+      ctx2d.globalAlpha = a;
+      ctx2d.fillStyle = pt.col;
+      if (pt.kind === 'straw') {
+        ctx2d.translate(pt.x, pt.y);
+        ctx2d.rotate(pt.rot);
+        ctx2d.fillRect(-pt.r * 1.1, -1.6, pt.r * 2.2, 3.2);
       } else {
         ctx2d.beginPath();
-        ctx2d.moveTo(viewW * 0.5, 0);
-        ctx2d.lineTo(viewW * 0.5, viewH);
-        ctx2d.moveTo(0, viewH * 0.5);
-        ctx2d.lineTo(viewW, viewH * 0.5);
-        ctx2d.stroke();
+        ctx2d.arc(pt.x, pt.y, pt.r * (0.4 + 0.6 * a), 0, FULL_CIRCLE);
+        ctx2d.fill();
       }
       ctx2d.restore();
     }
 
-    // Center Convergence Merge Animation (orbs streak from each split pane -> center fusion!)
+    // Floating lower-center status badge while active die is stepping / confirming
+    if (!inFinale && !inMerge && (fx.badgeAlpha > 0.04 || st.isLocked)) {
+      const label = st.isLocked ? (st.isMaxFinale ? `★ ${activeDie.targetVal} MAX` : `확정 · ${activeDie.targetVal}`) : fx.badgeText;
+      const alpha = st.isLocked ? 0.94 : Math.min(1, fx.badgeAlpha * 1.4);
+      const by = viewH - Math.max(106, viewH * 0.14);
+      ctx2d.save();
+      ctx2d.globalAlpha = alpha;
+      ctx2d.font = '800 15px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+      const tw = ctx2d.measureText(label).width + 26;
+      drawRoundedRect(ctx2d, pane.cx - tw * 0.5, by - 16, tw, 32, 16);
+      ctx2d.fillStyle = st.isMaxFinale ? 'rgba(20, 24, 38, 0.90)' : 'rgba(10, 12, 20, 0.86)';
+      ctx2d.fill();
+      ctx2d.strokeStyle = st.isMaxFinale ? '#FFF59D' : (fx.badgeIsLock ? '#CBD5E1' : meta.accent);
+      ctx2d.lineWidth = 1.8;
+      ctx2d.stroke();
+      ctx2d.fillStyle = '#FFFFFF';
+      ctx2d.textAlign = 'center';
+      ctx2d.textBaseline = 'middle';
+      ctx2d.fillText(label, pane.cx, by);
+      ctx2d.restore();
+    }
+    ctx2d.restore();
+
+    // Brief dark transition veil between Die 1 -> Die 2
+    if (inTransition) {
+      const tu = clamp((elapsed - session.phaseStartMs) / Math.max(1, session.cfg.transitionMs || 260), 0, 1);
+      const veilA = Math.sin(tu * Math.PI) * 0.72;
+      ctx2d.fillStyle = `rgba(4, 5, 8, ${veilA})`;
+      ctx2d.fillRect(0, 0, viewW, viewH);
+    }
+
+    // Center Convergence Merge Animation (orbs streak from top-left pinned badges + center -> final fusion!)
     if (inMerge) {
-      if (!mergeSoundFired) {
-        mergeSoundFired = true;
-        playCutsceneMergeBurst(outcomeTier, statKey);
-      }
-      const mu = clamp((elapsed - mergeStartMs) / Math.max(1, mergeDurMs), 0, 1);
+      const mu = clamp((elapsed - session.phaseStartMs) / Math.max(1, session.mergeDurMs), 0, 1);
       const emu = easeInOutCubic(mu);
       const targetX = viewW * 0.5;
       const targetY = viewH * 0.52;
@@ -2224,40 +2794,28 @@ export function playStatCutscene2D(opts = {}) {
       ctx2d.save();
       ctx2d.globalCompositeOperation = 'lighter';
       for (let i = 0; i < N; i += 1) {
-        const pRect = layout.panes[i];
-        const ox = lerp(pRect.cx, targetX, emu);
-        const oy = lerp(pRect.cy, targetY, emu);
-        const orbR = lerp(34, 18, emu);
-        const g = ctx2d.createRadialGradient(ox, oy, 2, ox, oy, orbR * 2.2);
+        const startX = i === 0 ? Math.min(180, viewW * 0.16) : viewW * 0.5;
+        const startY = i === 0 ? 44 : viewH * 0.52;
+        const ox = lerp(startX, targetX, emu);
+        const oy = lerp(startY, targetY, emu);
+        const orbR = lerp(26, 16, emu);
+        const g = ctx2d.createRadialGradient(ox, oy, 2, ox, oy, orbR * 2.1);
         g.addColorStop(0, '#FFFFFF');
-        g.addColorStop(0.35, meta.accent);
+        g.addColorStop(0.4, meta.accent);
         g.addColorStop(1, 'rgba(0,0,0,0)');
         ctx2d.fillStyle = g;
         ctx2d.beginPath();
-        ctx2d.arc(ox, oy, orbR * 2.2, 0, FULL_CIRCLE);
+        ctx2d.arc(ox, oy, orbR * 2.1, 0, FULL_CIRCLE);
         ctx2d.fill();
-
-        // Trailing energy beam
-        ctx2d.strokeStyle = meta.accent;
-        ctx2d.lineWidth = 5 * (1 - mu * 0.5);
-        ctx2d.beginPath();
-        ctx2d.moveTo(lerp(pRect.cx, ox, 0.35), lerp(pRect.cy, oy, 0.35));
-        ctx2d.lineTo(ox, oy);
-        ctx2d.stroke();
       }
-      if (mu > 0.78) {
-        const bu = (mu - 0.78) / 0.22;
-        ctx2d.fillStyle = `rgba(255, 255, 255, ${bu * 0.52})`;
+      if (mu > 0.75) {
+        const bu = (mu - 0.75) / 0.25;
+        ctx2d.fillStyle = `rgba(255, 255, 255, ${bu * 0.42})`;
         ctx2d.beginPath();
-        ctx2d.arc(targetX, targetY, bu * Math.min(viewW, viewH) * 0.55, 0, FULL_CIRCLE);
+        ctx2d.arc(targetX, targetY, bu * Math.min(viewW, viewH) * 0.48, 0, FULL_CIRCLE);
         ctx2d.fill();
       }
       ctx2d.restore();
-    }
-
-    if (inFinale && !finaleFired) {
-      triggerGlobalFlash(0.50);
-      revealFinale(false);
     }
 
     rafId = requestAnimationFrame(renderFrame);

@@ -11,8 +11,8 @@ import {
   playForgeHammerWindup,
   playForgeHammerStrike,
   playOutcomeSound,
-} from './soundFx.js?v=vtt20';
-import { playStatCutscene2D } from './cinemaStatCutscenes.js?v=vtt20';
+} from './soundFx.js?v=vtt21';
+import { playStatCutscene2D } from './cinemaStatCutscenes.js?v=vtt21';
 
 // ============================================================================
 // PURE HELPERS & TIMELINE BUILDER (NODE-SAFE)

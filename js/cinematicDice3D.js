@@ -11,8 +11,8 @@ import {
   playCinemaGroundShockwave,
   playDieStop,
   playOutcomeSound,
-} from './soundFx.js?v=vtt20';
-import { playStatCutscene2D } from './cinemaStatCutscenes.js?v=vtt20';
+} from './soundFx.js?v=vtt21';
+import { playStatCutscene2D } from './cinemaStatCutscenes.js?v=vtt21';
 
 // ============================================================================
 // PURE 3D MATH & QUATERNION HELPERS (EXPORTED FOR UNIT VERIFICATION)
@@ -1716,7 +1716,9 @@ export function playCinematicDice3D(opts = {}) {
     <div class="cinema-vignette"></div>
     <div class="cinema-cut-flash" id="cinemaCutFlash"></div>
     <div class="cinema-impact-flash" id="cinemaImpactFlash"></div>
-    <div class="cinema-letterbox top"></div>
+    <div class="cinema-letterbox top">
+      <button type="button" class="cinema-skip-btn" id="cinemaSkipBtn">건너뛰기 (ESC)</button>
+    </div>
     <div class="cinema-hud-top">
       <span class="impact-actor-badge">${esc(badgeText)}</span>
       <span class="impact-actor-name">${esc(actorName)}</span>
@@ -1731,7 +1733,7 @@ export function playCinematicDice3D(opts = {}) {
       </div>
     </div>
     <div class="cinema-letterbox bottom">
-      <span class="cinema-skip-hint">클릭 · Space · ESC 건너뛰기</span>
+      <span class="cinema-skip-hint">ESC 건너뛰기</span>
     </div>
     ${isCrit ? `
       <div class="crit-cutin" id="critCutinLayer">
