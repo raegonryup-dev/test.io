@@ -1,8 +1,8 @@
 // Dedicated STR Weapon-Enhancement Forge Cutscene (HiDPI Canvas 2D)
-// - Arched brick furnace with animated flickering flame, jagged coal bed, and rising embers
-// - Crisp 2D forged anvil + banded oak stump centered on stage
+// - Richly lit arched brick furnace with volumetric glow, animated flames, and rising embers
+// - High-craft 2D forged anvil + oak stump + separate side cooling stand for completed dice
 // - Beveled uniform-number forged die starting at 1, heating from cold iron -> masterwork gold
-// - Colossal 2D runic sledgehammer swings down covering the screen, swaps numeral invisibly, lifts to reveal +1
+// - Focused runic sledgehammer with motion blur slams ONLY the active center die (never covers completed dice!)
 // - Mandatory final unchanged lock strike (quench / masterwork confirmation)
 // - Pure timeline export is Node-safe (no DOM access at module top-level)
 
@@ -34,7 +34,7 @@ export function buildForgeTimeline(diceList = [], sides = 6) {
   const safeList = diceList.length > 0 ? diceList : [{ value: 1, kept: true }];
   const maxFace = Math.max(1, Number(sides) || 6);
   const introMs = 950;
-  const slideGapMs = 520;
+  const slideGapMs = 540;
   let cursor = introMs;
   const dicePlans = [];
 
@@ -108,15 +108,15 @@ export function buildForgeTimeline(diceList = [], sides = 6) {
 }
 
 // ============================================================================
-// 2D FORGE PALETTES & DRAWING HELPERS (BROWSER DOM)
+// 2D FORGE PALETTES & HIGH-CRAFT DRAWING HELPERS (BROWSER DOM)
 // ============================================================================
 const HEAT_PALETTES = [
-  { bg0: '#16181f', bg1: '#2e2b2e', edge: '#7c5333', num: '#ffdfb5', glow: '#f97316', rim: '#52403a' }, // 1 cold iron
-  { bg0: '#2b1310', bg1: '#532114', edge: '#c2410c', num: '#ffe6c2', glow: '#fb923c', rim: '#9a3412' }, // 2 cherry warm
-  { bg0: '#42160a', bg1: '#863012', edge: '#f97316', num: '#fff3cd', glow: '#fdba74', rim: '#ea580c' }, // 3 molten orange
-  { bg0: '#501f07', bg1: '#a84708', edge: '#fbbf24', num: '#fffbe6', glow: '#fde047', rim: '#f59e0b' }, // 4 blazing amber
-  { bg0: '#602e08', bg1: '#c25a0a', edge: '#fde047', num: '#ffffff', glow: '#fef08a', rim: '#fbbf24' }, // 5 incandescent
-  { bg0: '#76400a', bg1: '#e0820a', edge: '#fffbeb', num: '#ffffff', glow: '#fff6b3', rim: '#fef08a' }, // 6+ masterwork
+  { bg0: '#161820', bg1: '#302e36', top: '#43414c', edge: '#8b5e3c', num: '#ffdfb5', glow: '#f97316', rim: '#5a453c' }, // 1 cold iron
+  { bg0: '#2d1310', bg1: '#5c2315', top: '#782e1c', edge: '#c2410c', num: '#ffe6c2', glow: '#fb923c', rim: '#9a3412' }, // 2 cherry warm
+  { bg0: '#451609', bg1: '#8f3312', top: '#b84216', edge: '#f97316', num: '#fff3cd', glow: '#fdba74', rim: '#ea580c' }, // 3 molten orange
+  { bg0: '#542006', bg1: '#b24b08', top: '#d9620b', edge: '#fbbf24', num: '#fffbe6', glow: '#fde047', rim: '#f59e0b' }, // 4 blazing amber
+  { bg0: '#643008', bg1: '#cc600a', top: '#f07c12', edge: '#fde047', num: '#ffffff', glow: '#fef08a', rim: '#fbbf24' }, // 5 incandescent
+  { bg0: '#7d4409', bg1: '#e6880a', top: '#ffb020', edge: '#fffbeb', num: '#ffffff', glow: '#fff6b3', rim: '#fef08a' }, // 6+ masterwork
 ];
 
 function esc(str) {
@@ -147,59 +147,65 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
 
 function drawForgeBackdrop(ctx, w, h, sec, strikeHeat) {
   const cx = w * 0.5;
-  const fBot = h * 0.67;
-  const fTop = h * 0.14;
-  const fRad = Math.min(w * 0.25, h * 0.34);
+  const fBot = h * 0.66;
+  const fTop = h * 0.13;
+  const fRad = Math.min(w * 0.23, h * 0.33);
 
   // Deep warm brick forge wall
-  const wallGrad = ctx.createRadialGradient(cx, fBot - fRad * 0.6, fRad * 0.2, cx, h * 0.52, Math.max(w, h) * 0.72);
-  wallGrad.addColorStop(0, `rgba(${105 + Math.round(strikeHeat * 75)}, ${34 + Math.round(strikeHeat * 28)}, 12, 1)`);
-  wallGrad.addColorStop(0.38, '#260d07');
-  wallGrad.addColorStop(0.75, '#0e0605');
+  const wallGrad = ctx.createRadialGradient(cx, fBot - fRad * 0.55, fRad * 0.18, cx, h * 0.52, Math.max(w, h) * 0.72);
+  wallGrad.addColorStop(0, `rgba(${115 + Math.round(strikeHeat * 80)}, ${36 + Math.round(strikeHeat * 30)}, 12, 1)`);
+  wallGrad.addColorStop(0.36, '#280d07');
+  wallGrad.addColorStop(0.74, '#0f0605');
   wallGrad.addColorStop(1, '#040202');
   ctx.fillStyle = wallGrad;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle brick masonry lines
-  const bh = Math.max(36, Math.round(h * 0.065));
+  // Textured brick masonry courses with subtle warm edge catchlight
+  const bh = Math.max(34, Math.round(h * 0.062));
   const bw = bh * 2;
-  ctx.strokeStyle = 'rgba(0,0,0,0.52)';
+  ctx.strokeStyle = 'rgba(0,0,0,0.58)';
   ctx.lineWidth = 2;
-  for (let row = 0; row * bh < h; row += 1) {
+  for (let row = 0; row * bh < h * 0.72; row += 1) {
     const y = row * bh;
     const off = (row % 2) * (bw * 0.5);
     for (let x = -bw; x < w + bw; x += bw) {
-      const shade = ((row * 31 + x * 17) & 15) / 15;
-      ctx.fillStyle = `rgba(38, 16, 11, ${0.14 + shade * 0.14})`;
+      const shade = ((row * 37 + x * 19) & 15) / 15;
+      ctx.fillStyle = `rgba(42, 17, 11, ${0.14 + shade * 0.18})`;
       ctx.fillRect(x + off + 2, y + 2, bw - 4, bh - 4);
       ctx.strokeRect(x + off, y, bw, bh);
     }
   }
 
   // Hanging iron chains on left & right flanks
-  ctx.strokeStyle = 'rgba(20, 12, 12, 0.85)';
+  ctx.strokeStyle = 'rgba(22, 13, 12, 0.88)';
   ctx.lineWidth = 4;
-  for (const fx of [w * 0.14, w * 0.21, w * 0.79, w * 0.86]) {
-    for (let y = 0; y < h * 0.58; y += 22) {
+  for (const fx of [w * 0.12, w * 0.19, w * 0.81, w * 0.88]) {
+    for (let y = 0; y < h * 0.56; y += 22) {
       ctx.beginPath();
       ctx.ellipse(fx, y + 10, 5.5, 10, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
   }
 
-  // Arched stone furnace frame
-  const framePad = fRad * 0.16;
+  // Heavy arched stone furnace frame with outer shadow & warm bevel
+  const framePad = fRad * 0.18;
   ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+  ctx.shadowBlur = 28;
   ctx.beginPath();
   ctx.moveTo(cx - fRad - framePad, fBot + 18);
   ctx.lineTo(cx - fRad - framePad, fTop + fRad);
   ctx.arc(cx, fTop + fRad, fRad + framePad, Math.PI, 0, false);
   ctx.lineTo(cx + fRad + framePad, fBot + 18);
   ctx.closePath();
-  ctx.fillStyle = '#180f0d';
+  const archGrad = ctx.createLinearGradient(cx, fTop, cx, fBot);
+  archGrad.addColorStop(0, '#271713');
+  archGrad.addColorStop(1, '#120a08');
+  ctx.fillStyle = archGrad;
   ctx.fill();
+  ctx.shadowBlur = 0;
   ctx.lineWidth = 3;
-  ctx.strokeStyle = '#3d1c11';
+  ctx.strokeStyle = '#522616';
   ctx.stroke();
 
   // Keystone joints
@@ -208,7 +214,7 @@ function drawForgeBackdrop(ctx, w, h, sec, strikeHeat) {
     ctx.beginPath();
     ctx.moveTo(cx + Math.cos(a) * fRad, fTop + fRad + Math.sin(a) * fRad);
     ctx.lineTo(cx + Math.cos(a) * (fRad + framePad), fTop + fRad + Math.sin(a) * (fRad + framePad));
-    ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+    ctx.strokeStyle = 'rgba(0,0,0,0.82)';
     ctx.lineWidth = 2.5;
     ctx.stroke();
   }
@@ -223,28 +229,27 @@ function drawForgeBackdrop(ctx, w, h, sec, strikeHeat) {
   ctx.clip();
 
   const flicker = 0.90 + 0.10 * Math.sin(sec * 8.2) * Math.cos(sec * 12.7);
-  const fireGrad = ctx.createRadialGradient(cx, fBot - 10, fRad * 0.08, cx, fBot - fRad * 0.35, fRad * 1.48);
-  fireGrad.addColorStop(0, '#fff9db');
-  fireGrad.addColorStop(0.24, '#ffd04d');
-  fireGrad.addColorStop(0.55, '#f97316');
+  const fireGrad = ctx.createRadialGradient(cx, fBot - 8, fRad * 0.06, cx, fBot - fRad * 0.35, fRad * 1.48);
+  fireGrad.addColorStop(0, '#fffce0');
+  fireGrad.addColorStop(0.22, '#ffd452');
+  fireGrad.addColorStop(0.54, '#f97316');
   fireGrad.addColorStop(0.84, '#991b1b');
   fireGrad.addColorStop(1, '#260705');
   ctx.fillStyle = fireGrad;
   ctx.fillRect(cx - fRad, fTop, fRad * 2, fBot - fTop + 20);
 
-  // Subtle animated heat flame glow surge on hammer strike
   if (strikeHeat > 0.04) {
-    ctx.fillStyle = `rgba(255, 244, 196, ${Math.min(0.45, strikeHeat * 0.28)})`;
+    ctx.fillStyle = `rgba(255, 246, 200, ${Math.min(0.48, strikeHeat * 0.30)})`;
     ctx.fillRect(cx - fRad, fTop, fRad * 2, fBot - fTop + 20);
   }
 
   // Soft flickering flame tongues
   for (let i = -3; i <= 3; i += 1) {
     const fx = cx + i * fRad * 0.24 + Math.sin(sec * 6.5 + i * 1.9) * 8;
-    const fh = fRad * (0.68 + 0.22 * flicker + (i === 0 ? 0.28 : 0));
+    const fh = fRad * (0.72 + 0.24 * flicker + (i === 0 ? 0.30 : 0));
     const fg = ctx.createLinearGradient(fx, fBot, fx, fBot - fh);
-    fg.addColorStop(0, 'rgba(255, 250, 210, 0.55)');
-    fg.addColorStop(0.55, 'rgba(251, 146, 60, 0.28)');
+    fg.addColorStop(0, 'rgba(255, 252, 215, 0.60)');
+    fg.addColorStop(0.52, 'rgba(251, 146, 60, 0.30)');
     fg.addColorStop(1, 'rgba(239, 68, 68, 0.0)');
     ctx.fillStyle = fg;
     ctx.beginPath();
@@ -253,10 +258,10 @@ function drawForgeBackdrop(ctx, w, h, sec, strikeHeat) {
   }
 
   // Jagged coal bed silhouette along hearth floor
-  ctx.fillStyle = 'rgba(18, 5, 3, 0.88)';
+  ctx.fillStyle = 'rgba(18, 5, 3, 0.90)';
   ctx.beginPath();
   ctx.moveTo(cx - fRad - 8, fBot + 16);
-  for (let sx = -fRad - 8; sx <= fRad + 8; sx += 22) {
+  for (let sx = -fRad - 8; sx <= fRad + 8; sx += 20) {
     const hVar = 12 + Math.abs(Math.sin(sx * 0.06) * 20) + Math.abs(Math.cos(sx * 0.14) * 10);
     ctx.lineTo(cx + sx, fBot - hVar);
   }
@@ -265,52 +270,71 @@ function drawForgeBackdrop(ctx, w, h, sec, strikeHeat) {
   ctx.fill();
 
   // Crisp forged vertical iron grate bars & horizontal cross-brace
-  ctx.fillStyle = 'rgba(18, 6, 5, 0.72)';
+  ctx.fillStyle = 'rgba(16, 6, 5, 0.78)';
   for (const gx of [-0.52, -0.26, 0.26, 0.52]) {
     ctx.fillRect(cx + gx * fRad - 4, fTop, 8, fBot - fTop + 14);
   }
   ctx.fillRect(cx - fRad, fBot - fRad * 0.36, fRad * 2, 9);
   ctx.restore();
 
-  // Dark forge floor horizon below anvil line
-  const floorY = h * 0.70;
+  // Volumetric diagonal furnace light rays spilling into the workshop
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const rayGrad = ctx.createRadialGradient(cx, fBot - fRad * 0.3, fRad * 0.15, cx, fBot + fRad * 0.2, Math.max(w, h) * 0.55);
+  rayGrad.addColorStop(0, `rgba(255, 168, 54, ${0.14 + strikeHeat * 0.18})`);
+  rayGrad.addColorStop(0.55, `rgba(234, 88, 12, ${0.05 + strikeHeat * 0.08})`);
+  rayGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = rayGrad;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+
+  // Dark forge stone floor below anvil line
+  const floorY = h * 0.69;
   const floorGrad = ctx.createLinearGradient(0, floorY, 0, h);
-  floorGrad.addColorStop(0, '#140906');
+  floorGrad.addColorStop(0, '#160a07');
   floorGrad.addColorStop(1, '#040202');
   ctx.fillStyle = floorGrad;
   ctx.fillRect(0, floorY, w, h - floorY);
-
-  // Furnace ambient glow bouncing onto the wall flanks
-  const glowR = Math.max(w, h) * 0.58;
-  const bounce = ctx.createRadialGradient(cx, fBot - 20, fRad * 0.2, cx, fBot - 20, glowR);
-  bounce.addColorStop(0, `rgba(255, 145, 42, ${0.14 + strikeHeat * 0.22})`);
-  bounce.addColorStop(1, 'rgba(0, 0, 0, 0.45)');
-  ctx.fillStyle = bounce;
-  ctx.fillRect(0, 0, w, h);
 }
 
 function drawForgeAnvil(ctx, cx, topY, unit, strikeHeat, ringProg) {
-  const halfW = unit * 2.55;
+  const halfW = unit * 2.15;
 
-  // Charred oak stump beneath anvil
+  // Charred oak stump beneath anvil with subtle vertical wood grain
   const stTop = topY + unit * 1.15;
   const stH = unit * 1.95;
-  const stW = unit * 2.75;
+  const stW = unit * 2.55;
   const stumpGrad = ctx.createLinearGradient(cx - stW * 0.5, stTop, cx + stW * 0.5, stTop);
-  stumpGrad.addColorStop(0, '#120805');
-  stumpGrad.addColorStop(0.5, '#2b160d');
-  stumpGrad.addColorStop(1, '#0f0704');
+  stumpGrad.addColorStop(0, '#100704');
+  stumpGrad.addColorStop(0.35, '#2d170e');
+  stumpGrad.addColorStop(0.68, '#24120a');
+  stumpGrad.addColorStop(1, '#0d0603');
   ctx.fillStyle = stumpGrad;
   ctx.fillRect(cx - stW * 0.5, stTop, stW, stH);
-  // Bronze iron hoop bands on stump
-  ctx.fillStyle = '#5c3c18';
-  ctx.fillRect(cx - stW * 0.52, stTop + stH * 0.16, stW * 1.04, unit * 0.14);
-  ctx.fillRect(cx - stW * 0.52, stTop + stH * 0.56, stW * 1.04, unit * 0.14);
+  // Subtle wood bark grooves
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+  ctx.lineWidth = 1.5;
+  for (let gx = -0.38; gx <= 0.38; gx += 0.19) {
+    ctx.beginPath();
+    ctx.moveTo(cx + gx * stW, stTop);
+    ctx.lineTo(cx + gx * stW, stTop + stH);
+    ctx.stroke();
+  }
+  // Hammered bronze iron hoop bands on stump
+  const hoopGrad = ctx.createLinearGradient(cx - stW * 0.52, 0, cx + stW * 0.52, 0);
+  hoopGrad.addColorStop(0, '#3a220b');
+  hoopGrad.addColorStop(0.5, '#8a5a22');
+  hoopGrad.addColorStop(1, '#2b1908');
+  ctx.fillStyle = hoopGrad;
+  ctx.fillRect(cx - stW * 0.52, stTop + stH * 0.16, stW * 1.04, unit * 0.15);
+  ctx.fillRect(cx - stW * 0.52, stTop + stH * 0.56, stW * 1.04, unit * 0.15);
 
-  // Anvil body silhouette (tapered left horn, broad flat face, pinched waist, splayed feet)
+  // Anvil body silhouette
   ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+  ctx.shadowBlur = 22;
   ctx.beginPath();
-  ctx.moveTo(cx - halfW * 1.48, topY + unit * 0.14); // left horn tip
+  ctx.moveTo(cx - halfW * 1.48, topY + unit * 0.14);
   ctx.lineTo(cx - halfW * 0.72, topY);
   ctx.lineTo(cx + halfW * 0.96, topY);
   ctx.lineTo(cx + halfW * 0.96, topY + unit * 0.42);
@@ -322,56 +346,79 @@ function drawForgeAnvil(ctx, cx, topY, unit, strikeHeat, ringProg) {
   ctx.closePath();
 
   const ironGrad = ctx.createLinearGradient(cx, topY, cx, topY + unit * 1.24);
-  ironGrad.addColorStop(0, '#3a353a');
-  ironGrad.addColorStop(0.24, '#1b1a22');
-  ironGrad.addColorStop(0.75, '#0f0f15');
-  ironGrad.addColorStop(1, '#261812');
+  ironGrad.addColorStop(0, '#454048');
+  ironGrad.addColorStop(0.22, '#22212b');
+  ironGrad.addColorStop(0.74, '#101018');
+  ironGrad.addColorStop(1, '#2b1a12');
   ctx.fillStyle = ironGrad;
   ctx.fill();
-  ctx.strokeStyle = strikeHeat > 0.1 ? `rgba(251, 146, 60, ${0.45 + strikeHeat * 0.55})` : 'rgba(180, 125, 72, 0.42)';
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = strikeHeat > 0.1 ? `rgba(253, 186, 116, ${0.50 + strikeHeat * 0.50})` : 'rgba(195, 138, 78, 0.48)';
   ctx.lineWidth = 2.5;
   ctx.stroke();
 
-  // Heated top working plate highlight
-  const topGrad = ctx.createLinearGradient(cx - halfW * 0.85, topY, cx + halfW * 0.95, topY);
-  topGrad.addColorStop(0, 'rgba(251, 146, 60, 0.18)');
-  topGrad.addColorStop(0.5, `rgba(255, 210, 120, ${0.42 + strikeHeat * 0.52})`);
-  topGrad.addColorStop(1, 'rgba(251, 146, 60, 0.18)');
+  // Heated top steel working plate with bright furnace rim specular
+  const topGrad = ctx.createLinearGradient(cx - halfW * 0.82, topY, cx + halfW * 0.95, topY);
+  topGrad.addColorStop(0, 'rgba(251, 146, 60, 0.22)');
+  topGrad.addColorStop(0.5, `rgba(255, 224, 142, ${0.55 + strikeHeat * 0.45})`);
+  topGrad.addColorStop(1, 'rgba(251, 146, 60, 0.22)');
   ctx.fillStyle = topGrad;
-  ctx.fillRect(cx - halfW * 0.74, topY, halfW * 1.70, Math.max(4, unit * 0.08));
+  ctx.fillRect(cx - halfW * 0.74, topY, halfW * 1.70, Math.max(5, unit * 0.09));
 
-  // Decorative bronze waist collar + rivets
-  ctx.fillStyle = '#785020';
+  // Decorative bronze waist collar + glowing rivets
+  ctx.fillStyle = '#7c5220';
   ctx.fillRect(cx - halfW * 0.48, topY + unit * 0.68, halfW * 0.96, unit * 0.11);
-  ctx.fillStyle = '#f59e0b';
+  ctx.fillStyle = '#fbbf24';
   for (let i = -2; i <= 2; i += 1) {
     ctx.beginPath();
     ctx.arc(cx + i * halfW * 0.18, topY + unit * 0.735, Math.max(2.5, unit * 0.032), 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Expanding molten shockwave ellipse on the anvil top face
+  // Double expanding molten shockwave ellipses on the anvil top face
   if (ringProg >= 0 && ringProg < 1.0) {
-    const a = (1 - ringProg) * 0.92;
-    const rx = unit * (0.65 + easeOutCubic(ringProg) * 2.8);
-    const ry = unit * (0.14 + easeOutCubic(ringProg) * 0.24);
-    ctx.save();
-    ctx.strokeStyle = `rgba(255, 224, 130, ${a})`;
-    ctx.shadowColor = '#f97316';
-    ctx.shadowBlur = 16;
-    ctx.lineWidth = Math.max(2, 6 * (1 - ringProg * 0.6));
-    ctx.beginPath();
-    ctx.ellipse(cx, topY + unit * 0.04, rx, ry, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
+    for (let r = 0; r < 2; r += 1) {
+      const rp = clamp(ringProg - r * 0.12, 0, 1);
+      if (rp <= 0 || rp >= 1) continue;
+      const a = (1 - rp) * (r === 0 ? 0.95 : 0.62);
+      const rx = unit * (0.55 + easeOutCubic(rp) * (r === 0 ? 2.5 : 1.9));
+      const ry = unit * (0.12 + easeOutCubic(rp) * 0.22);
+      ctx.save();
+      ctx.strokeStyle = r === 0 ? `rgba(255, 232, 150, ${a})` : `rgba(249, 115, 22, ${a})`;
+      ctx.shadowColor = '#f97316';
+      ctx.shadowBlur = 18;
+      ctx.lineWidth = Math.max(2, (r === 0 ? 6 : 3.5) * (1 - rp * 0.6));
+      ctx.beginPath();
+      ctx.ellipse(cx, topY + unit * 0.04, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
   ctx.restore();
 }
 
-function drawForgedDie(ctx, x, bottomY, size, displayVal, heatTier, squashY = 1.0, kept = true) {
+function drawCoolingStand(ctx, x, topY, size) {
+  // Small dark iron cooling tray off to the side so completed dice clearly sit away from the hammer strike zone
+  const w = size * 1.25;
+  const h = size * 0.18;
+  ctx.save();
+  const g = ctx.createLinearGradient(x - w * 0.5, topY, x + w * 0.5, topY);
+  g.addColorStop(0, '#14151c');
+  g.addColorStop(0.5, '#2b2d3a');
+  g.addColorStop(1, '#14151c');
+  drawRoundedRect(ctx, x - w * 0.5, topY, w, h, 4);
+  ctx.fillStyle = g;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawForgedDie(ctx, x, bottomY, size, displayVal, heatTier, squashY = 1.0, kept = true, isCooled = false) {
   const pIdx = clamp(Math.round(heatTier * (HEAT_PALETTES.length - 1)), 0, HEAT_PALETTES.length - 1);
   const pal = HEAT_PALETTES[pIdx];
-  const w = size * (squashY < 0.99 ? (1 + (1 - squashY) * 0.45) : 1.0);
+  const w = size * (squashY < 0.99 ? (1 + (1 - squashY) * 0.42) : 1.0);
   const h = size * squashY;
   const y0 = bottomY - h;
   const x0 = x - w * 0.5;
@@ -380,37 +427,36 @@ function drawForgedDie(ctx, x, bottomY, size, displayVal, heatTier, squashY = 1.
   ctx.save();
   ctx.globalAlpha = kept ? 1.0 : 0.55;
 
-  // Ambient molten contact shadow on anvil
+  // Ambient molten contact shadow
   const shGrad = ctx.createRadialGradient(x, bottomY, size * 0.08, x, bottomY, size * 0.72);
-  shGrad.addColorStop(0, `rgba(251, 146, 60, ${0.28 + heatTier * 0.36})`);
+  shGrad.addColorStop(0, isCooled ? 'rgba(148, 163, 184, 0.22)' : `rgba(251, 146, 60, ${0.30 + heatTier * 0.38})`);
   shGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = shGrad;
   ctx.beginPath();
   ctx.ellipse(x, bottomY + 3, size * 0.72, size * 0.16, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Outer forged die glow
-  ctx.shadowColor = pal.glow;
-  ctx.shadowBlur = size * (0.14 + heatTier * 0.32);
+  ctx.shadowColor = isCooled ? 'rgba(251, 146, 60, 0.35)' : pal.glow;
+  ctx.shadowBlur = size * (isCooled ? 0.12 : (0.16 + heatTier * 0.34));
 
-  // Subtle top bevel face for depth
-  const depthY = size * 0.14;
-  ctx.fillStyle = pal.bg1;
+  // Top chamfered bevel face for crisp 2.5D forged depth
+  const depthY = size * 0.15;
+  ctx.fillStyle = pal.top;
   ctx.beginPath();
   ctx.moveTo(x0 + corner * 0.6, y0);
-  ctx.lineTo(x0 + w * 0.12, y0 - depthY);
-  ctx.lineTo(x0 + w - w * 0.12, y0 - depthY);
+  ctx.lineTo(x0 + w * 0.13, y0 - depthY);
+  ctx.lineTo(x0 + w - w * 0.13, y0 - depthY);
   ctx.lineTo(x0 + w - corner * 0.6, y0);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = pal.rim;
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = pal.edge;
+  ctx.lineWidth = 1.8;
   ctx.stroke();
 
   // Main front beveled forged die face
-  const faceGrad = ctx.createRadialGradient(x - w * 0.15, y0 + h * 0.25, size * 0.06, x, y0 + h * 0.5, size * 0.76);
+  const faceGrad = ctx.createRadialGradient(x - w * 0.15, y0 + h * 0.22, size * 0.05, x, y0 + h * 0.5, size * 0.78);
   faceGrad.addColorStop(0, pal.bg1);
-  faceGrad.addColorStop(0.76, pal.bg0);
+  faceGrad.addColorStop(0.75, pal.bg0);
   faceGrad.addColorStop(1, '#070403');
   drawRoundedRect(ctx, x0, y0, w, h, corner);
   ctx.fillStyle = faceGrad;
@@ -421,11 +467,11 @@ function drawForgedDie(ctx, x, bottomY, size, displayVal, heatTier, squashY = 1.
 
   ctx.shadowBlur = 0;
 
-  // Inner engraved molten trim border
+  // Inner engraved molten trim border + corner rivets
   const inset = size * 0.11;
   drawRoundedRect(ctx, x0 + inset, y0 + inset, w - inset * 2, h - inset * 2, corner * 0.55);
   ctx.strokeStyle = pal.glow;
-  ctx.globalAlpha = (kept ? 1.0 : 0.55) * (0.38 + heatTier * 0.52);
+  ctx.globalAlpha = (kept ? 1.0 : 0.55) * (0.42 + heatTier * 0.50);
   ctx.lineWidth = Math.max(1.5, size * 0.018);
   ctx.stroke();
   ctx.globalAlpha = kept ? 1.0 : 0.55;
@@ -438,8 +484,8 @@ function drawForgedDie(ctx, x, bottomY, size, displayVal, heatTier, squashY = 1.
   ctx.textBaseline = 'middle';
 
   ctx.shadowColor = pal.glow;
-  ctx.shadowBlur = size * (0.08 + heatTier * 0.18);
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
+  ctx.shadowBlur = size * (0.08 + heatTier * 0.20);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.88)';
   ctx.fillText(txt, x + 3, y0 + h * 0.52 + 4);
 
   ctx.fillStyle = pal.num;
@@ -452,58 +498,75 @@ function drawForgedDie(ctx, x, bottomY, size, displayVal, heatTier, squashY = 1.
   ctx.restore();
 }
 
-function drawForgeHammer(ctx, cx, cy, headW, headH, angleRad, strikeHeat) {
+function drawForgeHammer(ctx, cx, cy, headW, headH, angleRad, strikeHeat, motionBlur = 0) {
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(angleRad);
 
-  // Heavy charred oak haft extending upward
-  const haftW = headW * 0.13;
-  const haftH = headH * 2.8;
-  const haftGrad = ctx.createLinearGradient(-haftW * 0.5, 0, haftW * 0.5, 0);
-  haftGrad.addColorStop(0, '#120805');
-  haftGrad.addColorStop(0.5, '#3b1f12');
-  haftGrad.addColorStop(1, '#120805');
-  ctx.fillStyle = haftGrad;
-  ctx.fillRect(-haftW * 0.5, -headH * 0.5 - haftH, haftW, haftH);
-  // Bronze wrap bands on haft
-  ctx.fillStyle = '#9a6522';
-  for (let i = 1; i <= 3; i += 1) {
-    ctx.fillRect(-haftW * 0.56, -headH * 0.5 - haftH * (i * 0.24), haftW * 1.12, headH * 0.08);
+  // Subtle downward motion-blur smear trail during fast slam
+  if (motionBlur > 0.05) {
+    const smearH = headH * (0.7 + motionBlur * 1.1);
+    const smearGrad = ctx.createLinearGradient(0, -headH * 0.5 - smearH, 0, headH * 0.5);
+    smearGrad.addColorStop(0, 'rgba(251, 146, 60, 0)');
+    smearGrad.addColorStop(0.65, `rgba(251, 146, 60, ${0.18 * motionBlur})`);
+    smearGrad.addColorStop(1, `rgba(255, 240, 190, ${0.32 * motionBlur})`);
+    ctx.fillStyle = smearGrad;
+    ctx.fillRect(-headW * 0.48, -headH * 0.5 - smearH, headW * 0.96, smearH + headH);
   }
 
-  // Massive forged iron sledgehammer head
+  // Heavy leather-wrapped charred oak haft extending upward
+  const haftW = headW * 0.16;
+  const haftH = headH * 2.9;
+  const haftGrad = ctx.createLinearGradient(-haftW * 0.5, 0, haftW * 0.5, 0);
+  haftGrad.addColorStop(0, '#100704');
+  haftGrad.addColorStop(0.5, '#422214');
+  haftGrad.addColorStop(1, '#100704');
+  ctx.fillStyle = haftGrad;
+  ctx.fillRect(-haftW * 0.5, -headH * 0.5 - haftH, haftW, haftH);
+  ctx.fillStyle = '#a36b24';
+  for (let i = 1; i <= 3; i += 1) {
+    ctx.fillRect(-haftW * 0.56, -headH * 0.5 - haftH * (i * 0.24), haftW * 1.12, headH * 0.085);
+  }
+
+  // Massive forged iron sledgehammer head (focused cleanly on active center die!)
   const hw = headW * 0.5;
   const hh = headH * 0.5;
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
+  ctx.shadowBlur = 24;
   const hGrad = ctx.createLinearGradient(0, -hh, 0, hh);
-  hGrad.addColorStop(0, '#2a2832');
-  hGrad.addColorStop(0.45, '#17171f');
-  hGrad.addColorStop(0.88, '#2b1812');
-  hGrad.addColorStop(1, '#ea580c');
+  hGrad.addColorStop(0, '#363340');
+  hGrad.addColorStop(0.42, '#181822');
+  hGrad.addColorStop(0.86, '#301a12');
+  hGrad.addColorStop(1, '#f97316');
   drawRoundedRect(ctx, -hw, -hh, headW, headH, headH * 0.10);
   ctx.fillStyle = hGrad;
   ctx.fill();
-  ctx.strokeStyle = strikeHeat > 0.1 ? '#fdba74' : '#785024';
-  ctx.lineWidth = Math.max(3, headH * 0.025);
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = strikeHeat > 0.1 ? '#fde68a' : '#8a5d29';
+  ctx.lineWidth = Math.max(3, headH * 0.028);
   ctx.stroke();
 
+  // Top metallic highlight bevel
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+  ctx.fillRect(-hw * 0.90, -hh + 3, headW * 0.90, headH * 0.10);
+
   // Bronze collar bands on hammer flanks
-  ctx.fillStyle = '#8a5a1e';
-  ctx.fillRect(-hw * 0.56, -hh, headW * 0.075, headH);
-  ctx.fillRect(hw * 0.485, -hh, headW * 0.075, headH);
+  ctx.fillStyle = '#8f5e20';
+  ctx.fillRect(-hw * 0.58, -hh, headW * 0.08, headH);
+  ctx.fillRect(hw * 0.50, -hh, headW * 0.08, headH);
 
   // Glowing molten cross rune on hammer center face
   ctx.save();
   ctx.shadowColor = '#f97316';
-  ctx.shadowBlur = 14 + strikeHeat * 24;
-  ctx.fillStyle = strikeHeat > 0.2 ? '#fef08a' : '#f97316';
-  ctx.fillRect(-hw * 0.16, -hh * 0.56, headW * 0.16, headH * 0.56);
-  ctx.fillRect(-hw * 0.34, -hh * 0.16, headW * 0.34, headH * 0.16);
+  ctx.shadowBlur = 16 + strikeHeat * 26;
+  ctx.fillStyle = strikeHeat > 0.2 ? '#fef08a' : '#fb923c';
+  ctx.fillRect(-hw * 0.14, -hh * 0.56, headW * 0.14, headH * 0.56);
+  ctx.fillRect(-hw * 0.32, -hh * 0.14, headW * 0.32, headH * 0.14);
   ctx.restore();
 
   // Molten bottom striking edge glow
-  ctx.fillStyle = `rgba(255, 224, 130, ${0.42 + strikeHeat * 0.55})`;
-  ctx.fillRect(-hw * 0.94, hh - headH * 0.08, headW * 0.94 * 2, headH * 0.08);
+  ctx.fillStyle = `rgba(255, 232, 148, ${0.48 + strikeHeat * 0.52})`;
+  ctx.fillRect(-hw * 0.94, hh - headH * 0.09, headW * 0.94 * 2, headH * 0.09);
 
   ctx.restore();
 }
@@ -619,7 +682,7 @@ export function playForgeStrCutscene(ctxOrOpts = {}, maybeOpts = null) {
   window.addEventListener('resize', resizeCanvas);
 
   // Ambient rising furnace embers + molten impact sparks
-  const embers = Array.from({ length: 58 }, () => ({
+  const embers = Array.from({ length: 60 }, () => ({
     x: Math.random(),
     y: Math.random(),
     vx: (Math.random() - 0.5) * 0.025,
@@ -628,13 +691,13 @@ export function playForgeStrCutscene(ctxOrOpts = {}, maybeOpts = null) {
     phase: Math.random() * Math.PI * 2,
   }));
   const sparks = [];
-  const spawnSparks = (ox, oy, count = 65, power = 1.0) => {
+  const spawnSparks = (ox, oy, count = 68, power = 1.0) => {
     for (let i = 0; i < count; i += 1) {
-      if (sparks.length >= 120) sparks.shift();
+      if (sparks.length >= 130) sparks.shift();
       const ang = -Math.PI * 0.08 - Math.random() * Math.PI * 0.84;
-      const spd = (240 + Math.random() * 480) * power;
+      const spd = (240 + Math.random() * 490) * power;
       sparks.push({
-        x: ox + (Math.random() - 0.5) * 60,
+        x: ox + (Math.random() - 0.5) * 56,
         y: oy + (Math.random() - 0.5) * 16,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd,
@@ -731,24 +794,32 @@ export function playForgeStrCutscene(ctxOrOpts = {}, maybeOpts = null) {
       counterEl.textContent = inIntro ? 'FORGE' : (inFinale ? 'FORGED' : `DIE ${activeIdx + 1} / ${N}`);
     }
 
-    const unit = Math.min(viewW * 0.14, viewH * 0.155);
+    const unit = Math.min(viewW * 0.135, viewH * 0.15);
     const anvilTopY = viewH * 0.67;
-    const dieSize = N >= 3 ? unit * 1.05 : (N === 2 ? unit * 1.24 : unit * 1.42);
+    const dieSize = N >= 3 ? unit * 1.02 : (N === 2 ? unit * 1.20 : unit * 1.38);
     const centerX = viewW * 0.5;
 
-    const getWingX = (i) => {
+    // Completed dice sit safely on a side cooling stand far outside the hammer's width!
+    const getCoolingPos = (i) => {
+      const standY = anvilTopY + unit * 0.22;
+      const offset = Math.min(viewW * 0.34, unit * 2.95) + i * (dieSize * 0.92);
+      return { x: Math.max(dieSize * 0.85, centerX - offset), y: standY };
+    };
+    const getFinaleX = (i) => {
       if (N === 1) return centerX;
-      if (N === 2) return centerX + (i === 0 ? -unit * 1.32 : unit * 1.32);
-      const spacing = Math.min(unit * 1.32, (unit * 3.8) / Math.max(1, N - 1));
+      if (N === 2) return centerX + (i === 0 ? -unit * 1.25 : unit * 1.25);
+      const spacing = Math.min(unit * 1.30, (unit * 3.6) / Math.max(1, N - 1));
       return centerX + (i - (N - 1) * 0.5) * spacing;
     };
 
     let hammerVisible = true;
     let hammerX = centerX;
     let hammerY = -viewH * 0.4;
-    let hammerW = Math.max(viewW * 0.68, unit * 5.2);
-    let hammerH = Math.max(viewH * 0.34, unit * 2.4);
+    // Focused hammer head width: cleanly covers ONLY the active center die, never overlaps completed side dice!
+    let hammerW = Math.min(viewW * 0.40, unit * 2.85);
+    let hammerH = Math.min(viewH * 0.32, unit * 2.15);
     let hammerAngle = -0.05;
+    let hammerBlur = 0;
     let dieSquashY = 1.0;
 
     if (inIntro) {
@@ -781,28 +852,27 @@ export function playForgeStrCutscene(ctxOrOpts = {}, maybeOpts = null) {
           hammerY = lerp(viewH * 0.04, -viewH * 0.14, wu);
           hammerAngle = lerp(-0.04, -0.14, wu);
         } else if (u < 0.54) {
-          // Rapid heavy downswing straight over the die, covering center screen!
           const du = easeInCubic((u - 0.44) / 0.10);
           hammerX = centerX;
           hammerY = lerp(-viewH * 0.14, coverY, du);
           hammerAngle = lerp(-0.14, 0.0, du);
-          hammerW *= lerp(1.0, 1.38, du);
-          hammerH *= lerp(1.0, 1.48, du);
+          hammerW *= lerp(1.0, 1.18, du);
+          hammerH *= lerp(1.0, 1.24, du);
+          hammerBlur = du;
         } else if (u < 0.63) {
-          // Hitstop covering the die invisibly while numeral swaps
-          hammerX = centerX + Math.sin(sec * 92) * 5;
+          hammerX = centerX + Math.sin(sec * 92) * 4;
           hammerY = coverY + Math.cos(sec * 78) * 3;
           hammerAngle = 0;
-          hammerW *= 1.40;
-          hammerH *= 1.50;
+          hammerW *= 1.18;
+          hammerH *= 1.24;
+          hammerBlur = 0.25;
         } else if (u < 0.87) {
-          // Lift back up to unveil the newly forged glowing numeral!
           const lu = easeOutCubic((u - 0.63) / 0.24);
           hammerX = centerX;
           hammerY = lerp(coverY, -viewH * 0.08, lu);
           hammerAngle = lerp(0, -0.08, lu);
-          hammerW *= lerp(1.40, 1.0, lu);
-          hammerH *= lerp(1.50, 1.0, lu);
+          hammerW *= lerp(1.18, 1.0, lu);
+          hammerH *= lerp(1.24, 1.0, lu);
         } else {
           hammerY = lerp(-viewH * 0.08, -viewH * 0.12, (u - 0.87) / 0.13);
           hammerAngle = -0.08;
@@ -816,7 +886,7 @@ export function playForgeStrCutscene(ctxOrOpts = {}, maybeOpts = null) {
           shakeStartMs = elapsed;
           shakeStrength = activeStrike.isMax ? 18 : (activeStrike.isUpgrade ? 12 : 15);
           playForgeHammerStrike(activeStrike.afterVal, effSides, activeStrike.isUpgrade);
-          spawnSparks(centerX, anvilTopY - dieSize * 0.25, activeStrike.isMax ? 84 : 62, activeStrike.isMax ? 1.25 : 1.0);
+          spawnSparks(centerX, anvilTopY - dieSize * 0.25, activeStrike.isMax ? 86 : 64, activeStrike.isMax ? 1.25 : 1.0);
           triggerForgeFlash();
         }
 
@@ -908,7 +978,17 @@ export function playForgeStrCutscene(ctxOrOpts = {}, maybeOpts = null) {
     const ringProg = ringStartMs > 0 ? clamp((elapsed - ringStartMs) / 720, 0, 1) : -1;
     drawForgeAnvil(ctx2d, centerX, anvilTopY, unit, strikeHeat, ringProg);
 
-    // Draw uniform-number forged dice on anvil
+    // Draw side cooling stands for already-completed dice while forging subsequent dice
+    if (!inFinale) {
+      for (let i = 0; i < N; i += 1) {
+        if (elapsed > dicePlans[i].endMs) {
+          const cp = getCoolingPos(i);
+          drawCoolingStand(ctx2d, cp.x, cp.y, dieSize * 0.78);
+        }
+      }
+    }
+
+    // Draw uniform-number forged dice
     for (let i = 0; i < N; i += 1) {
       const plan = dicePlans[i];
       if (!inIntro && !inFinale && elapsed < plan.startMs - timeline.slideGapMs) continue;
@@ -916,13 +996,23 @@ export function playForgeStrCutscene(ctxOrOpts = {}, maybeOpts = null) {
 
       let dx = centerX;
       let dyBottom = anvilTopY + 2;
+      let dSize = dieSize;
       let sq = 1.0;
+      let isCooled = false;
 
       if (inFinale) {
-        dx = getWingX(i);
+        const finU = easeOutCubic(clamp((elapsed - finaleStartMs) / 420, 0, 1));
+        const cp = i < N - 1 ? getCoolingPos(i) : { x: centerX, y: anvilTopY + 2 };
+        dx = lerp(cp.x, getFinaleX(i), finU);
+        dyBottom = lerp(cp.y, anvilTopY + 2, finU);
+        dSize = lerp(i < N - 1 ? dieSize * 0.78 : dieSize, dieSize, finU);
       } else if (elapsed > plan.endMs) {
         const slU = easeOutCubic(clamp((elapsed - plan.endMs) / timeline.slideGapMs, 0, 1));
-        dx = lerp(centerX, getWingX(i), slU);
+        const cp = getCoolingPos(i);
+        dx = lerp(centerX, cp.x, slU);
+        dyBottom = lerp(anvilTopY + 2, cp.y, slU);
+        dSize = lerp(dieSize, dieSize * 0.78, slU);
+        isCooled = true;
       } else if (!inIntro && elapsed < plan.startMs) {
         const drU = easeOutCubic(clamp((elapsed - (plan.startMs - timeline.slideGapMs)) / timeline.slideGapMs, 0, 1));
         dyBottom = lerp(anvilTopY - viewH * 0.42, anvilTopY + 2, drU);
@@ -932,12 +1022,12 @@ export function playForgeStrCutscene(ctxOrOpts = {}, maybeOpts = null) {
 
       const val = dieDisplayVal[i];
       const heatTier = (val - 1) / Math.max(1, Math.min(effSides, 6) - 1);
-      drawForgedDie(ctx2d, dx, dyBottom, dieSize, val, clamp(heatTier, 0, 1), sq, plan.kept);
+      drawForgedDie(ctx2d, dx, dyBottom, dSize, val, clamp(heatTier, 0, 1), sq, plan.kept, isCooled);
     }
 
-    // Colossal 2D runic hammer sweeping over the die
+    // Focused runic hammer sweeping ONLY over the active center die!
     if (hammerVisible) {
-      drawForgeHammer(ctx2d, hammerX, hammerY, hammerW, hammerH, hammerAngle, strikeHeat);
+      drawForgeHammer(ctx2d, hammerX, hammerY, hammerW, hammerH, hammerAngle, strikeHeat, hammerBlur);
     }
 
     // Hot molten sparks bouncing off anvil
@@ -948,7 +1038,7 @@ export function playForgeStrCutscene(ctxOrOpts = {}, maybeOpts = null) {
       sp.vy += 980 * dtSec;
       sp.x += sp.vx * dtSec;
       sp.y += sp.vy * dtSec;
-      if (sp.y > anvilTopY && Math.abs(sp.x - centerX) < unit * 2.5) {
+      if (sp.y > anvilTopY && Math.abs(sp.x - centerX) < unit * 2.2) {
         sp.y = anvilTopY;
         sp.vy = -Math.abs(sp.vy) * 0.45;
       }
